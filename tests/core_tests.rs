@@ -39,7 +39,6 @@ fn config_recovers_from_corrupt_json_and_validates_types() {
     assert_eq!(validated.monitor, defaults.monitor);
     assert_eq!(validated.csv_file, "/valid/hymns.csv");
     assert_eq!(validated.powerpoint, defaults.powerpoint);
-    assert!(!validated.darkmode);
 }
 
 #[test]
@@ -49,9 +48,9 @@ fn config_atomic_write_permissions_and_rejects_oversized() {
     let defaults = AppSettings::defaults(dir.path(), "DP-1".to_string());
 
     let mut custom = defaults.clone();
-    custom.darkmode = true;
+    custom.monitor = "HDMI-2".to_string();
     let saved = write_settings_to(&target, &custom, &defaults).unwrap();
-    assert!(saved.darkmode);
+    assert_eq!(saved.monitor, "HDMI-2");
 
     #[cfg(unix)]
     {
@@ -116,7 +115,6 @@ fn config_legacy_migration_keeps_paths_inside_app_root() {
     // Outside path was reset to default during legacy migration.
     assert_eq!(migrated.csv_file, defaults.csv_file);
     assert_eq!(migrated.monitor, "HDMI-2");
-    assert!(migrated.darkmode);
 }
 
 #[test]
@@ -274,4 +272,20 @@ fn state_machine_search_queue_and_navigation() {
     let fp = state.show_special_page(SlideContent::fp_top_song());
     assert_eq!(fp.title, "Heaven's Jubilee");
     assert!(state.is_presenting());
+
+    // Inline add and queue reordering preserve active queue_index
+    state.clear_queue();
+    state.add_hymn_to_queue(0);
+    state.add_hymn_to_queue(1);
+    state.add_hymn_to_queue(2);
+    state.play_queue_index(1);
+    assert_eq!(state.queue[1].title, "HOW GREAT THOU ART");
+
+    state.move_queue_item_up(1);
+    assert_eq!(state.queue[0].title, "HOW GREAT THOU ART");
+    assert_eq!(state.queue_index, Some(0));
+
+    state.move_queue_item_down(0);
+    assert_eq!(state.queue[1].title, "HOW GREAT THOU ART");
+    assert_eq!(state.queue_index, Some(1));
 }

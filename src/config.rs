@@ -28,7 +28,6 @@ pub struct AppSettings {
     #[serde(rename = "csvFile")]
     pub csv_file: String,
     pub powerpoint: String,
-    pub darkmode: bool,
 }
 
 impl AppSettings {
@@ -39,7 +38,6 @@ impl AppSettings {
             monitor: default_monitor,
             csv_file: path_to_slash_string(&res.join("hymnlist.csv")),
             powerpoint: path_to_slash_string(&res.join("church slides.pptx")),
-            darkmode: false,
         }
     }
 }
@@ -137,9 +135,6 @@ pub fn validate_settings(raw: &Value, defaults: &AppSettings) -> AppSettings {
     }
     if let Some(v) = clean_str("powerpoint") {
         merged.powerpoint = v;
-    }
-    if let Some(dark) = map.get("darkmode").and_then(Value::as_bool) {
-        merged.darkmode = dark;
     }
 
     merged

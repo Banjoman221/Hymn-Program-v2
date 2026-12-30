@@ -7,11 +7,11 @@ A fullscreen hymn display application written in **Rust** with **iced**. Designe
 - **Instant search** — search hymns by name or page number as you type
 - **Live 16:9 preview** — preview the hymn rendered on the background with identical scaling before projecting
 - **Fullscreen multi-monitor display** — sends the hymn fullscreen to your projector or selected secondary monitor (`Esc` closes the slide)
-- **Playlist queue** — build a list of upcoming hymns, navigate with `< Prev` / `Next >`, and remove items via double-click, right-click, or `×`
-- **Dark mode** — toggle light/dark themes from Settings (persisted between sessions)
-- **Custom backgrounds** — choose a PNG, JPEG, or BMP background image with bounded decoding limits
+- **Playlist queue** — build a list of upcoming hymns with one-click `+` buttons, reorder with `↑` / `↓`, navigate with `‹ Prev` / `Next ›` (or `PageUp` / `PageDown`), and remove items via `×`, double-click, or right-click
+- **Dark-room Control Desk UI** — two-column booth-friendly Calm Teal dark interface with live `● LIVE` status badges
+- **Custom backgrounds** — choose a PNG, JPEG, or BMP background image with bounded decoding limits (or reset to default)
 - **CSV import** — load your church's hymn book from a CSV file with instant reload
-- **Front & Back pages** — quick menu shortcuts for front and back cover songs
+- **Front & Back pages** — one-click quick-access pills for front and back cover songs
 - **Self-contained binary** — default hymn list, background, and icon are embedded directly into the executable
 
 ## Requirements

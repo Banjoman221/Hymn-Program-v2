@@ -1,18 +1,40 @@
 use crate::ui::Message;
+use crate::ui::theme;
 use hymnos::config::AppSettings;
 use iced::alignment::Horizontal;
-use iced::widget::{button, checkbox, column, container, image, pick_list, row, space, text};
-use iced::{Alignment, ContentFit, Element, Fill, Length, Padding};
+use iced::widget::{button, column, container, image, pick_list, row, space, text};
+use iced::{Alignment, ContentFit, Element, Fill, Font, Length, Padding};
 
 #[derive(Debug, Clone)]
 pub struct SettingsDraft {
     pub settings: AppSettings,
     pub preview_handle: Option<image::Handle>,
     pub monitor_options: Vec<String>,
+    pub monitor_resolution_hint: String,
     pub error_message: Option<String>,
 }
 
 pub fn view<'a>(draft: &'a SettingsDraft) -> Element<'a, Message> {
+    let header = container(
+        column![
+            text("Settings")
+                .size(18)
+                .font(Font {
+                    weight: iced::font::Weight::Bold,
+                    ..Font::DEFAULT
+                })
+                .color(theme::TEXT_PRIMARY),
+            text("Configure stage background, projection display, and hymnbook")
+                .size(12)
+                .color(theme::TEXT_MUTED),
+        ]
+        .spacing(2),
+    )
+    .width(Fill)
+    .padding([12, 16])
+    .style(theme::header_bar);
+
+    // Card 1: Background Image
     let preview_inner: Element<'a, Message> = if let Some(handle) = &draft.preview_handle {
         image(handle.clone())
             .width(Fill)
@@ -20,7 +42,7 @@ pub fn view<'a>(draft: &'a SettingsDraft) -> Element<'a, Message> {
             .content_fit(ContentFit::Fill)
             .into()
     } else {
-        container(text("No Preview").size(16))
+        container(text("No Preview").size(14).color(theme::TEXT_DIM))
             .width(Fill)
             .height(Fill)
             .center_x(Fill)
@@ -28,84 +50,155 @@ pub fn view<'a>(draft: &'a SettingsDraft) -> Element<'a, Message> {
             .into()
     };
 
-    let preview_box = container(preview_inner)
-        .width(Length::Fixed(300.0))
-        .height(Length::Fixed(180.0))
-        .style(container::bordered_box);
+    let preview_box = container(
+        container(preview_inner)
+            .width(Length::Fixed(304.0))
+            .height(Length::Fixed(171.0)),
+    )
+    .padding(4)
+    .style(theme::stage_bezel(false));
 
-    let bg_path = text(draft.settings.background.as_str())
-        .size(12)
-        .wrapping(text::Wrapping::WordOrGlyph)
-        .align_x(Horizontal::Center);
+    let bg_card = container(
+        column![
+            text("STAGE BACKGROUND")
+                .size(11)
+                .font(Font {
+                    weight: iced::font::Weight::Semibold,
+                    ..Font::DEFAULT
+                })
+                .color(theme::TEXT_MUTED),
+            container(preview_box).width(Fill).center_x(Fill),
+            text(draft.settings.background.as_str())
+                .size(11)
+                .color(theme::TEXT_DIM)
+                .wrapping(text::Wrapping::WordOrGlyph)
+                .align_x(Horizontal::Center)
+                .width(Fill),
+            row![
+                button(text("Reset to Default").size(12))
+                    .on_press(Message::ResetBackgroundToDefault)
+                    .padding([6, 12])
+                    .style(theme::secondary_btn),
+                space::horizontal(),
+                button(text("Choose Image…").size(12))
+                    .on_press(Message::PickBackgroundImage)
+                    .padding([6, 14])
+                    .style(theme::primary_btn),
+            ]
+            .align_y(Alignment::Center),
+        ]
+        .spacing(10)
+        .width(Fill),
+    )
+    .width(Fill)
+    .padding(14)
+    .style(theme::card);
 
-    let upload_row = row![
-        space::horizontal(),
-        button(text("Upload New Background").size(13))
-            .on_press(Message::PickBackgroundImage)
-            .padding([6, 12])
-            .style(button::secondary),
-    ];
-
+    // Card 2: Projection Display
     let selected_monitor = if draft.settings.monitor.is_empty() {
         None
     } else {
         Some(draft.settings.monitor.clone())
     };
 
-    let controls_row = row![
-        text("Monitors:").size(13),
-        pick_list(
-            draft.monitor_options.as_slice(),
-            selected_monitor,
-            Message::SettingsMonitorChanged,
-        )
-        .placeholder("Default Monitor")
-        .width(Length::Fixed(190.0)),
-        space::horizontal(),
-        checkbox(draft.settings.darkmode)
-            .label("Dark Mode")
-            .on_toggle(Message::SettingsDarkModeToggled),
-    ]
-    .spacing(10)
-    .align_y(Alignment::Center);
-
-    let action_row = row![
-        button(text("Save").size(13))
-            .on_press(Message::SaveSettings { close: false })
-            .padding([6, 16])
-            .style(button::primary),
-        space::horizontal(),
-        button(text("Save and Exit").size(13))
-            .on_press(Message::SaveSettings { close: true })
-            .padding([6, 16])
-            .style(button::success),
-    ]
-    .align_y(Alignment::Center);
-
-    let mut content = column![
-        container(preview_box).width(Fill).center_x(Fill),
-        container(bg_path).width(Fill).center_x(Fill),
-        upload_row,
-        controls_row,
-    ]
-    .spacing(12)
+    let display_card = container(
+        column![
+            text("PROJECTION DISPLAY")
+                .size(11)
+                .font(Font {
+                    weight: iced::font::Weight::Semibold,
+                    ..Font::DEFAULT
+                })
+                .color(theme::TEXT_MUTED),
+            row![
+                pick_list(
+                    draft.monitor_options.as_slice(),
+                    selected_monitor,
+                    Message::SettingsMonitorChanged,
+                )
+                .placeholder("Default Monitor")
+                .style(theme::dark_pick_list)
+                .width(Fill),
+            ]
+            .align_y(Alignment::Center),
+            text(draft.monitor_resolution_hint.as_str())
+                .size(11)
+                .color(theme::TEXT_DIM),
+        ]
+        .spacing(8)
+        .width(Fill),
+    )
     .width(Fill)
-    .height(Fill);
+    .padding(14)
+    .style(theme::card);
+
+    // Card 3: Hymnbook CSV
+    let csv_card = container(
+        column![
+            text("HYMNBOOK CSV")
+                .size(11)
+                .font(Font {
+                    weight: iced::font::Weight::Semibold,
+                    ..Font::DEFAULT
+                })
+                .color(theme::TEXT_MUTED),
+            row![
+                text(draft.settings.csv_file.as_str())
+                    .size(11)
+                    .color(theme::TEXT_DIM)
+                    .wrapping(text::Wrapping::WordOrGlyph)
+                    .width(Fill),
+                button(text("Change CSV…").size(12))
+                    .on_press(Message::PickCsvFile)
+                    .padding([6, 12])
+                    .style(theme::secondary_btn),
+            ]
+            .spacing(10)
+            .align_y(Alignment::Center),
+        ]
+        .spacing(8)
+        .width(Fill),
+    )
+    .width(Fill)
+    .padding(14)
+    .style(theme::card);
+
+    let mut body = column![bg_card, display_card, csv_card]
+        .spacing(12)
+        .padding(Padding::from(16))
+        .width(Fill)
+        .height(Fill);
 
     if let Some(err) = &draft.error_message {
-        content = content.push(
+        body = body.push(
             container(text(err.as_str()).size(12))
                 .width(Fill)
-                .padding([6, 8])
-                .style(container::bordered_box),
+                .padding([6, 10])
+                .style(theme::error_banner),
         );
     }
 
-    content = content.push(space::vertical()).push(action_row);
+    let footer = container(
+        row![
+            space::horizontal(),
+            button(text("Save").size(13))
+                .on_press(Message::SaveSettings { close: false })
+                .padding([7, 16])
+                .style(theme::secondary_btn),
+            button(text("Save & Close").size(13))
+                .on_press(Message::SaveSettings { close: true })
+                .padding([7, 18])
+                .style(theme::primary_btn),
+        ]
+        .spacing(8)
+        .align_y(Alignment::Center),
+    )
+    .width(Fill)
+    .padding([10, 16])
+    .style(theme::header_bar);
 
-    container(content)
+    container(column![header, body, footer].width(Fill).height(Fill))
         .width(Fill)
         .height(Fill)
-        .padding(Padding::from(16))
         .into()
 }

@@ -2,6 +2,7 @@ pub mod main_window;
 pub mod settings_window;
 pub mod slide_render;
 pub mod slide_window;
+pub mod theme;
 
 use crate::ui::settings_window::SettingsDraft;
 use hymnos::config::{
@@ -9,7 +10,10 @@ use hymnos::config::{
     resolve_asset_path, settings_file_path, write_settings_to,
 };
 use hymnos::hymns::{SlideContent, load_hymns_from_path, load_hymns_with_fallback};
-use hymnos::media::{DecodedImage, load_app_icon, load_background_with_fallback, load_image_from_path};
+use hymnos::media::{
+    DEFAULT_BACKGROUND_PNG, DecodedImage, decode_image_bytes, load_app_icon,
+    load_background_with_fallback, load_image_from_path,
+};
 use hymnos::monitors::{default_monitor_name, enumerate_monitors, resolve_monitor};
 use hymnos::state::CoreState;
 use iced::event;
@@ -20,13 +24,6 @@ use iced::{Element, Point, Size, Subscription, Task, Theme};
 use std::path::PathBuf;
 use tracing::warn;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ActiveMenu {
-    File,
-    Import,
-    OtherPages,
-}
-
 #[derive(Debug, Clone)]
 pub enum Message {
     MainWindowOpened(window::Id),
@@ -35,13 +32,14 @@ pub enum Message {
     WindowClosed(window::Id),
     WindowResized(window::Id, Size),
 
-    ToggleMenu(ActiveMenu),
     DismissNotice,
     ExitApp,
 
     SearchChanged(String),
     SelectHymn(usize),
-    AddToQueue,
+    AddHymnToQueue(usize),
+    MoveQueueUp(usize),
+    MoveQueueDown(usize),
     RemoveFromQueue(usize),
     PlayQueueIndex(usize),
     ClearQueue,
@@ -52,14 +50,12 @@ pub enum Message {
 
     PickCsvFile,
     CsvFilePicked(Option<PathBuf>),
-    PickPowerPointFile,
-    PowerPointFilePicked(Option<PathBuf>),
 
     OpenSettings,
     PickBackgroundImage,
     BackgroundImagePicked(Option<PathBuf>),
+    ResetBackgroundToDefault,
     SettingsMonitorChanged(String),
-    SettingsDarkModeToggled(bool),
     SaveSettings { close: bool },
 
     EscapePressed,
@@ -70,6 +66,7 @@ pub struct HymnApp {
     defaults: AppSettings,
     core: CoreState,
     background_handle: Option<image::Handle>,
+    app_icon_handle: Option<image::Handle>,
     app_icon: Option<window::Icon>,
 
     main_window: Option<window::Id>,
@@ -77,7 +74,6 @@ pub struct HymnApp {
     slide_window: Option<window::Id>,
     slide_size: Size,
 
-    active_menu: Option<ActiveMenu>,
     settings_draft: Option<SettingsDraft>,
 }
 
@@ -87,6 +83,14 @@ fn to_image_handle(img: DecodedImage) -> image::Handle {
 
 fn to_window_icon(img: DecodedImage) -> Option<window::Icon> {
     window::icon::from_rgba(img.rgba, img.width, img.height).ok()
+}
+
+fn monitor_hint(monitors: &[hymnos::monitors::MonitorInfo], selected: &str) -> String {
+    let resolved = resolve_monitor(monitors, selected);
+    format!(
+        "Target output: {} ({}×{} at {}, {})",
+        resolved.name, resolved.width, resolved.height, resolved.x, resolved.y
+    )
 }
 
 impl HymnApp {
@@ -107,14 +111,17 @@ impl HymnApp {
         let (bg_img, bg_notice) = load_background_with_fallback(&bg_path);
         let background_handle = bg_img.map(to_image_handle);
 
-        let app_icon = load_app_icon().and_then(to_window_icon);
+        let raw_icon = load_app_icon();
+        let app_icon_handle = raw_icon.clone().map(to_image_handle);
+        let app_icon = raw_icon.and_then(to_window_icon);
 
         let mut core = CoreState::new(settings, hymns, monitors);
         core.status_notice = csv_notice.or(bg_notice);
 
         let (main_id, open_task) = window::open(window::Settings {
-            size: Size::new(440.0, 540.0),
-            resizable: false,
+            size: Size::new(920.0, 620.0),
+            min_size: Some(Size::new(780.0, 540.0)),
+            resizable: true,
             icon: app_icon.clone(),
             ..window::Settings::default()
         });
@@ -124,12 +131,12 @@ impl HymnApp {
             defaults,
             core,
             background_handle,
+            app_icon_handle,
             app_icon,
             main_window: Some(main_id),
             settings_window: None,
             slide_window: None,
             slide_size: Size::new(1920.0, 1080.0),
-            active_menu: None,
             settings_draft: None,
         };
 
@@ -138,21 +145,16 @@ impl HymnApp {
 
     pub fn title(&self, window_id: window::Id) -> String {
         if Some(window_id) == self.slide_window {
-            "Hymn Slide V2".to_string()
+            "Hymn Slide".to_string()
         } else if Some(window_id) == self.settings_window {
-            "Settings".to_string()
+            "HymnOS — Settings".to_string()
         } else {
-            "HymnsOS".to_string()
+            "HymnOS".to_string()
         }
     }
 
     pub fn theme(&self, _window_id: window::Id) -> Theme {
-        let dark = self
-            .settings_draft
-            .as_ref()
-            .map(|d| d.settings.darkmode)
-            .unwrap_or(self.core.settings.darkmode);
-        if dark { Theme::Dark } else { Theme::Light }
+        theme::app_theme()
     }
 
     pub fn subscription(&self) -> Subscription<Message> {
@@ -167,6 +169,12 @@ impl HymnApp {
                 }
                 if key == Key::Named(key::Named::Escape) {
                     return Some(Message::EscapePressed);
+                }
+                if key == Key::Named(key::Named::PageUp) {
+                    return Some(Message::PrevInQueue);
+                }
+                if key == Key::Named(key::Named::PageDown) {
+                    return Some(Message::NextInQueue);
                 }
                 None
             }
@@ -215,14 +223,6 @@ impl HymnApp {
                 }
                 Task::none()
             }
-            Message::ToggleMenu(menu) => {
-                self.active_menu = if self.active_menu == Some(menu) {
-                    None
-                } else {
-                    Some(menu)
-                };
-                Task::none()
-            }
             Message::DismissNotice => {
                 self.core.status_notice = None;
                 Task::none()
@@ -230,22 +230,24 @@ impl HymnApp {
             Message::ExitApp => iced::exit(),
 
             Message::SearchChanged(query) => {
-                self.active_menu = None;
                 self.core.set_search_query(query);
                 Task::none()
             }
             Message::SelectHymn(idx) => {
-                self.active_menu = None;
                 self.core.select_hymn(idx);
                 Task::none()
             }
-            Message::AddToQueue => {
-                self.active_menu = None;
-                if let Err(msg) = self.core.add_to_queue() {
-                    self.core.status_notice = Some(msg.to_string());
-                } else {
-                    self.core.status_notice = None;
-                }
+            Message::AddHymnToQueue(idx) => {
+                self.core.add_hymn_to_queue(idx);
+                self.core.status_notice = None;
+                Task::none()
+            }
+            Message::MoveQueueUp(row) => {
+                self.core.move_queue_item_up(row);
+                Task::none()
+            }
+            Message::MoveQueueDown(row) => {
+                self.core.move_queue_item_down(row);
                 Task::none()
             }
             Message::RemoveFromQueue(row) => {
@@ -280,7 +282,6 @@ impl HymnApp {
                 }
             }
             Message::TogglePresentation => {
-                self.active_menu = None;
                 if self.core.is_presenting() {
                     self.core.stop_presentation();
                     self.close_slide_window()
@@ -298,7 +299,6 @@ impl HymnApp {
                 }
             }
             Message::ShowSpecialPage(page) => {
-                self.active_menu = None;
                 self.core.show_special_page(page);
                 self.ensure_slide_window_open()
             }
@@ -307,31 +307,31 @@ impl HymnApp {
                     self.core.stop_presentation();
                     return self.close_slide_window();
                 }
-                self.active_menu = None;
                 Task::none()
             }
 
-            Message::PickCsvFile => {
-                self.active_menu = None;
-                Task::perform(
-                    async {
-                        rfd::AsyncFileDialog::new()
-                            .set_title("Select CSV File")
-                            .add_filter("CSV Files", &["csv"])
-                            .pick_file()
-                            .await
-                            .map(|f| f.path().to_path_buf())
-                    },
-                    Message::CsvFilePicked,
-                )
-            }
+            Message::PickCsvFile => Task::perform(
+                async {
+                    rfd::AsyncFileDialog::new()
+                        .set_title("Select CSV File")
+                        .add_filter("CSV Files", &["csv"])
+                        .pick_file()
+                        .await
+                        .map(|f| f.path().to_path_buf())
+                },
+                Message::CsvFilePicked,
+            ),
             Message::CsvFilePicked(Some(path)) => match load_hymns_from_path(&path) {
                 Ok(hymns) => {
+                    let slash_path = path_to_slash_string(&path);
                     let mut updated = self.core.settings.clone();
-                    updated.csv_file = path_to_slash_string(&path);
+                    updated.csv_file = slash_path.clone();
                     match write_settings_to(&self.settings_path, &updated, &self.defaults) {
                         Ok(saved) => {
                             self.core.settings = saved;
+                            if let Some(draft) = &mut self.settings_draft {
+                                draft.settings.csv_file = slash_path;
+                            }
                             self.core.reload_hymns(hymns);
                             self.core.status_notice = Some("Imported CSV hymn list.".to_string());
                         }
@@ -349,43 +349,7 @@ impl HymnApp {
             },
             Message::CsvFilePicked(None) => Task::none(),
 
-            Message::PickPowerPointFile => {
-                self.active_menu = None;
-                Task::perform(
-                    async {
-                        rfd::AsyncFileDialog::new()
-                            .set_title("Select PowerPoint")
-                            .add_filter("PowerPoint Files", &["pptx"])
-                            .pick_file()
-                            .await
-                            .map(|f| f.path().to_path_buf())
-                    },
-                    Message::PowerPointFilePicked,
-                )
-            }
-            Message::PowerPointFilePicked(Some(path)) => {
-                if !path.is_file() {
-                    self.core.status_notice =
-                        Some("Selected PowerPoint file could not be found.".to_string());
-                    return Task::none();
-                }
-                let mut updated = self.core.settings.clone();
-                updated.powerpoint = path_to_slash_string(&path);
-                match write_settings_to(&self.settings_path, &updated, &self.defaults) {
-                    Ok(saved) => {
-                        self.core.settings = saved;
-                        self.core.status_notice = Some("Saved PowerPoint path.".to_string());
-                    }
-                    Err(err) => {
-                        self.core.status_notice = Some(format!("Could not save settings: {err}"));
-                    }
-                }
-                Task::none()
-            }
-            Message::PowerPointFilePicked(None) => Task::none(),
-
             Message::OpenSettings => {
-                self.active_menu = None;
                 if let Some(id) = self.settings_window {
                     return window::gain_focus(id);
                 }
@@ -399,16 +363,19 @@ impl HymnApp {
                     monitor_options.insert(0, self.core.settings.monitor.clone());
                 }
 
+                let hint = monitor_hint(&self.core.monitors, &self.core.settings.monitor);
                 self.settings_draft = Some(SettingsDraft {
                     settings: self.core.settings.clone(),
                     preview_handle: self.background_handle.clone(),
                     monitor_options,
+                    monitor_resolution_hint: hint,
                     error_message: None,
                 });
 
                 let (id, open_task) = window::open(window::Settings {
-                    size: Size::new(500.0, 420.0),
-                    resizable: false,
+                    size: Size::new(540.0, 560.0),
+                    min_size: Some(Size::new(480.0, 520.0)),
+                    resizable: true,
                     icon: self.app_icon.clone(),
                     ..window::Settings::default()
                 });
@@ -418,7 +385,7 @@ impl HymnApp {
             Message::PickBackgroundImage => Task::perform(
                 async {
                     rfd::AsyncFileDialog::new()
-                        .set_title("Select Image")
+                        .set_title("Select Background Image")
                         .add_filter("Image Files", &["png", "jpg", "jpeg", "bmp"])
                         .pick_file()
                         .await
@@ -442,16 +409,21 @@ impl HymnApp {
                 Task::none()
             }
             Message::BackgroundImagePicked(None) => Task::none(),
-
-            Message::SettingsMonitorChanged(monitor) => {
+            Message::ResetBackgroundToDefault => {
                 if let Some(draft) = &mut self.settings_draft {
-                    draft.settings.monitor = monitor;
+                    draft.settings.background = self.defaults.background.clone();
+                    draft.preview_handle = decode_image_bytes(DEFAULT_BACKGROUND_PNG)
+                        .ok()
+                        .map(to_image_handle);
+                    draft.error_message = None;
                 }
                 Task::none()
             }
-            Message::SettingsDarkModeToggled(enabled) => {
+            Message::SettingsMonitorChanged(monitor) => {
+                let hint = monitor_hint(&self.core.monitors, &monitor);
                 if let Some(draft) = &mut self.settings_draft {
-                    draft.settings.darkmode = enabled;
+                    draft.settings.monitor = monitor;
+                    draft.monitor_resolution_hint = hint;
                 }
                 Task::none()
             }
@@ -505,7 +477,7 @@ impl HymnApp {
         main_window::view(
             &self.core,
             self.background_handle.as_ref(),
-            self.active_menu,
+            self.app_icon_handle.as_ref(),
         )
     }
 

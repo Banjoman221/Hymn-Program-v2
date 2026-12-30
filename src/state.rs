@@ -122,6 +122,38 @@ impl CoreState {
         Ok(())
     }
 
+    pub fn add_hymn_to_queue(&mut self, hymn_idx: usize) {
+        if let Some(hymn) = self.hymns.get(hymn_idx) {
+            self.queue.push(SlideContent::from_hymn(hymn));
+        }
+    }
+
+    pub fn move_queue_item_up(&mut self, row: usize) {
+        if row == 0 || row >= self.queue.len() {
+            return;
+        }
+        let target = row - 1;
+        self.queue.swap(row, target);
+        if self.queue_index == Some(row) {
+            self.queue_index = Some(target);
+        } else if self.queue_index == Some(target) {
+            self.queue_index = Some(row);
+        }
+    }
+
+    pub fn move_queue_item_down(&mut self, row: usize) {
+        if row + 1 >= self.queue.len() {
+            return;
+        }
+        let target = row + 1;
+        self.queue.swap(row, target);
+        if self.queue_index == Some(row) {
+            self.queue_index = Some(target);
+        } else if self.queue_index == Some(target) {
+            self.queue_index = Some(row);
+        }
+    }
+
     /// Remove item at `row` from queue. Returns `true` if the active slide should be closed.
     pub fn remove_from_queue(&mut self, row: usize) -> bool {
         if row >= self.queue.len() {

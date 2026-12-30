@@ -1,3 +1,4 @@
+use crate::ui::theme;
 use hymnos::hymns::SlideContent;
 use hymnos::state::slide_typography;
 use iced::alignment::{Horizontal, Vertical};
@@ -17,8 +18,8 @@ pub fn render_slide<'a, Message: 'a>(
     let Some(content) = slide else {
         return container(
             text(empty_label)
-                .font(DISPLAY_FONT)
-                .size(40.0)
+                .size(16.0)
+                .color(theme::TEXT_DIM)
                 .align_x(Horizontal::Center)
                 .align_y(Vertical::Center),
         )
@@ -26,7 +27,10 @@ pub fn render_slide<'a, Message: 'a>(
         .height(Length::Fixed(height))
         .center_x(Length::Fixed(width))
         .center_y(Length::Fixed(height))
-        .style(container::bordered_box)
+        .style(|_| container::Style {
+            background: Some(theme::STAGE_MATTE.into()),
+            ..Default::default()
+        })
         .into();
     };
 
