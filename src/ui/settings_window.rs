@@ -2,7 +2,7 @@ use crate::ui::Message;
 use crate::ui::theme;
 use hymnos::config::AppSettings;
 use iced::alignment::Horizontal;
-use iced::widget::{button, column, container, image, pick_list, row, space, text};
+use iced::widget::{button, column, container, image, pick_list, row, scrollable, space, text};
 use iced::{Alignment, ContentFit, Element, Fill, Font, Length, Padding};
 
 #[derive(Debug, Clone)]
@@ -52,8 +52,8 @@ pub fn view<'a>(draft: &'a SettingsDraft) -> Element<'a, Message> {
 
     let preview_box = container(
         container(preview_inner)
-            .width(Length::Fixed(304.0))
-            .height(Length::Fixed(171.0)),
+            .width(Length::Fixed(256.0))
+            .height(Length::Fixed(144.0)),
     )
     .padding(4)
     .style(theme::stage_bezel(false));
@@ -148,10 +148,10 @@ pub fn view<'a>(draft: &'a SettingsDraft) -> Element<'a, Message> {
                     .color(theme::TEXT_DIM)
                     .wrapping(text::Wrapping::WordOrGlyph)
                     .width(Fill),
-                button(text("Change CSV…").size(12))
+                button(text("Import CSV…").size(12))
                     .on_press(Message::PickCsvFile)
                     .padding([6, 12])
-                    .style(theme::secondary_btn),
+                    .style(theme::primary_btn),
             ]
             .spacing(10)
             .align_y(Alignment::Center),
@@ -166,8 +166,7 @@ pub fn view<'a>(draft: &'a SettingsDraft) -> Element<'a, Message> {
     let mut body = column![bg_card, display_card, csv_card]
         .spacing(12)
         .padding(Padding::from(16))
-        .width(Fill)
-        .height(Fill);
+        .width(Fill);
 
     if let Some(err) = &draft.error_message {
         body = body.push(
@@ -177,6 +176,16 @@ pub fn view<'a>(draft: &'a SettingsDraft) -> Element<'a, Message> {
                 .style(theme::error_banner),
         );
     }
+
+    let scrollable_body = scrollable(body)
+        .direction(scrollable::Direction::Vertical(
+            scrollable::Scrollbar::new()
+                .width(6)
+                .scroller_width(6)
+                .spacing(6),
+        ))
+        .width(Fill)
+        .height(Fill);
 
     let footer = container(
         row![
@@ -197,7 +206,7 @@ pub fn view<'a>(draft: &'a SettingsDraft) -> Element<'a, Message> {
     .padding([10, 16])
     .style(theme::header_bar);
 
-    container(column![header, body, footer].width(Fill).height(Fill))
+    container(column![header, scrollable_body, footer].width(Fill).height(Fill))
         .width(Fill)
         .height(Fill)
         .into()

@@ -11,8 +11,8 @@ use hymnos::config::{
 };
 use hymnos::hymns::{SlideContent, load_hymns_from_path, load_hymns_with_fallback};
 use hymnos::media::{
-    DEFAULT_BACKGROUND_PNG, DecodedImage, decode_image_bytes, load_app_icon,
-    load_background_with_fallback, load_image_from_path,
+    DEFAULT_BACKGROUND_PNG, DecodedImage, build_gear_icon, decode_image_bytes, load_app_icon,
+    load_background_with_fallback, load_image_from_path, tint_icon,
 };
 use hymnos::monitors::{default_monitor_name, enumerate_monitors, resolve_monitor};
 use hymnos::state::CoreState;
@@ -67,6 +67,7 @@ pub struct HymnApp {
     core: CoreState,
     background_handle: Option<image::Handle>,
     app_icon_handle: Option<image::Handle>,
+    gear_icon_handle: image::Handle,
     app_icon: Option<window::Icon>,
 
     main_window: Option<window::Id>,
@@ -112,15 +113,18 @@ impl HymnApp {
         let background_handle = bg_img.map(to_image_handle);
 
         let raw_icon = load_app_icon();
-        let app_icon_handle = raw_icon.clone().map(to_image_handle);
-        let app_icon = raw_icon.and_then(to_window_icon);
+        // Tint dark line-art logo to bright mint-teal so it stands out cleanly on dark chrome.
+        let tinted_icon = raw_icon.as_ref().map(|img| tint_icon(img, 0x2D, 0xD4, 0xBF));
+        let app_icon_handle = tinted_icon.clone().map(to_image_handle);
+        let app_icon = tinted_icon.and_then(to_window_icon);
+        let gear_icon_handle = to_image_handle(build_gear_icon(0x99, 0xF6, 0xE4));
 
         let mut core = CoreState::new(settings, hymns, monitors);
         core.status_notice = csv_notice.or(bg_notice);
 
         let (main_id, open_task) = window::open(window::Settings {
-            size: Size::new(920.0, 620.0),
-            min_size: Some(Size::new(780.0, 540.0)),
+            size: Size::new(920.0, 720.0),
+            min_size: Some(Size::new(780.0, 620.0)),
             resizable: true,
             icon: app_icon.clone(),
             ..window::Settings::default()
@@ -132,6 +136,7 @@ impl HymnApp {
             core,
             background_handle,
             app_icon_handle,
+            gear_icon_handle,
             app_icon,
             main_window: Some(main_id),
             settings_window: None,
@@ -331,19 +336,27 @@ impl HymnApp {
                             self.core.settings = saved;
                             if let Some(draft) = &mut self.settings_draft {
                                 draft.settings.csv_file = slash_path;
+                                draft.error_message = None;
                             }
                             self.core.reload_hymns(hymns);
                             self.core.status_notice = Some("Imported CSV hymn list.".to_string());
                         }
                         Err(err) => {
-                            self.core.status_notice =
-                                Some(format!("Loaded CSV, but failed to save settings: {err}"));
+                            let msg = format!("Loaded CSV, but failed to save settings: {err}");
+                            if let Some(draft) = &mut self.settings_draft {
+                                draft.error_message = Some(msg.clone());
+                            }
+                            self.core.status_notice = Some(msg);
                         }
                     }
                     Task::none()
                 }
                 Err(err) => {
-                    self.core.status_notice = Some(format!("Could not import CSV: {err}"));
+                    let msg = format!("Could not import CSV: {err}");
+                    if let Some(draft) = &mut self.settings_draft {
+                        draft.error_message = Some(msg.clone());
+                    }
+                    self.core.status_notice = Some(msg);
                     Task::none()
                 }
             },
@@ -373,8 +386,8 @@ impl HymnApp {
                 });
 
                 let (id, open_task) = window::open(window::Settings {
-                    size: Size::new(540.0, 560.0),
-                    min_size: Some(Size::new(480.0, 520.0)),
+                    size: Size::new(560.0, 670.0),
+                    min_size: Some(Size::new(480.0, 480.0)),
                     resizable: true,
                     icon: self.app_icon.clone(),
                     ..window::Settings::default()
@@ -478,6 +491,7 @@ impl HymnApp {
             &self.core,
             self.background_handle.as_ref(),
             self.app_icon_handle.as_ref(),
+            &self.gear_icon_handle,
         )
     }
 

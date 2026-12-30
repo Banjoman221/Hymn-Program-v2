@@ -58,6 +58,50 @@ pub fn header_bar(_theme: &Theme) -> container::Style {
     }
 }
 
+pub fn logo_badge(_theme: &Theme) -> container::Style {
+    container::Style {
+        background: Some(ACCENT_SOFT.into()),
+        border: Border {
+            color: ACCENT_DARK,
+            width: 1.0,
+            radius: Radius::new(7.0),
+        },
+        ..Default::default()
+    }
+}
+
+pub fn tooltip_box(_theme: &Theme) -> container::Style {
+    container::Style {
+        background: Some(SURFACE_ALT.into()),
+        text_color: Some(TEXT_PRIMARY),
+        border: Border {
+            color: BORDER_STRONG,
+            width: 1.0,
+            radius: Radius::new(6.0),
+        },
+        ..Default::default()
+    }
+}
+
+pub fn icon_header_btn(_theme: &Theme, status: button::Status) -> button::Style {
+    let (bg, border) = match status {
+        button::Status::Hovered => (ACCENT_SOFT, ACCENT),
+        button::Status::Pressed => (SURFACE_HOVER, ACCENT_HOVER),
+        button::Status::Disabled => (SURFACE, BORDER),
+        button::Status::Active => (SURFACE_ALT, BORDER),
+    };
+    button::Style {
+        background: Some(bg.into()),
+        text_color: ACCENT_TEXT,
+        border: Border {
+            color: border,
+            width: 1.0,
+            radius: Radius::new(8.0),
+        },
+        ..Default::default()
+    }
+}
+
 pub fn card(_theme: &Theme) -> container::Style {
     container::Style {
         background: Some(SURFACE.into()),

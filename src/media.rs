@@ -126,3 +126,61 @@ pub fn load_background_with_fallback(path: &Path) -> (Option<DecodedImage>, Opti
 pub fn load_app_icon() -> Option<DecodedImage> {
     decode_image_bytes(APP_ICON_PNG).ok()
 }
+
+/// Recolor a monochrome/dark line-art icon to `(r, g, b)` while preserving anti-aliased alpha.
+pub fn tint_icon(img: &DecodedImage, r: u8, g: u8, b: u8) -> DecodedImage {
+    let mut rgba = Vec::with_capacity(img.rgba.len());
+    for px in img.rgba.chunks_exact(4) {
+        rgba.extend_from_slice(&[r, g, b, px[3]]);
+    }
+    DecodedImage {
+        width: img.width,
+        height: img.height,
+        rgba,
+    }
+}
+
+/// Generate a crisp 4x-supersampled 64x64 RGBA gear icon tinted to `(r, g, b)`.
+pub fn build_gear_icon(r: u8, g: u8, b: u8) -> DecodedImage {
+    const SIZE: u32 = 64;
+    const SS: u32 = 4; // 4x4 supersampling for smooth edges
+    let mut rgba = Vec::with_capacity((SIZE * SIZE * 4) as usize);
+
+    for py in 0..SIZE {
+        for px in 0..SIZE {
+            let mut hits = 0u32;
+            for sy in 0..SS {
+                for sx in 0..SS {
+                    let nx = ((px as f32 + (sx as f32 + 0.5) / SS as f32) / SIZE as f32) * 2.0 - 1.0;
+                    let ny = ((py as f32 + (sy as f32 + 0.5) / SS as f32) / SIZE as f32) * 2.0 - 1.0;
+                    let dist = (nx * nx + ny * ny).sqrt();
+                    let angle = ny.atan2(nx);
+
+                    // 8 smooth rounded teeth around outer ring
+                    let tooth_wave = (8.0 * angle).cos();
+                    let outer_r = if tooth_wave > 0.25 {
+                        0.88
+                    } else if tooth_wave > -0.15 {
+                        let t = (tooth_wave + 0.15) / 0.40;
+                        0.68 + 0.20 * t
+                    } else {
+                        0.68
+                    };
+                    let inner_hole = 0.29;
+
+                    if dist <= outer_r && dist >= inner_hole {
+                        hits += 1;
+                    }
+                }
+            }
+            let alpha = ((hits * 255 + (SS * SS / 2)) / (SS * SS)) as u8;
+            rgba.extend_from_slice(&[r, g, b, alpha]);
+        }
+    }
+
+    DecodedImage {
+        width: SIZE,
+        height: SIZE,
+        rgba,
+    }
+}

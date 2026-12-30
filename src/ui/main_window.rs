@@ -6,7 +6,7 @@ use hymnos::monitors::resolve_monitor;
 use hymnos::state::CoreState;
 use iced::alignment::Horizontal;
 use iced::widget::{
-    button, column, container, image, mouse_area, row, scrollable, space, text, text_input,
+    button, column, container, image, mouse_area, row, scrollable, space, text, text_input, tooltip,
 };
 use iced::{Alignment, ContentFit, Element, Fill, FillPortion, Font, Length, Padding};
 
@@ -17,6 +17,7 @@ pub fn view<'a>(
     state: &'a CoreState,
     background: Option<&'a image::Handle>,
     app_icon: Option<&'a image::Handle>,
+    gear_icon: &'a image::Handle,
 ) -> Element<'a, Message> {
     let target_mon = resolve_monitor(&state.monitors, &state.settings.monitor);
     let monitor_summary = format!(
@@ -29,10 +30,17 @@ pub fn view<'a>(
     let mut brand_row = row![].spacing(10).align_y(Alignment::Center);
     if let Some(icon) = app_icon {
         brand_row = brand_row.push(
-            image(icon.clone())
-                .width(Length::Fixed(24.0))
-                .height(Length::Fixed(24.0))
-                .content_fit(ContentFit::Contain),
+            container(
+                image(icon.clone())
+                    .width(Length::Fixed(20.0))
+                    .height(Length::Fixed(20.0))
+                    .content_fit(ContentFit::Contain),
+            )
+            .width(Length::Fixed(30.0))
+            .height(Length::Fixed(30.0))
+            .center_x(Length::Fixed(30.0))
+            .center_y(Length::Fixed(30.0))
+            .style(theme::logo_badge),
         );
     }
     brand_row = brand_row.push(
@@ -55,22 +63,32 @@ pub fn view<'a>(
             .style(theme::muted_pill)
     };
 
+    let settings_btn = tooltip(
+        button(
+            container(
+                image(gear_icon.clone())
+                    .width(Length::Fixed(18.0))
+                    .height(Length::Fixed(18.0))
+                    .content_fit(ContentFit::Contain),
+            )
+            .center_x(Fill)
+            .center_y(Fill),
+        )
+        .on_press(Message::OpenSettings)
+        .width(Length::Fixed(34.0))
+        .height(Length::Fixed(34.0))
+        .padding(0)
+        .style(theme::icon_header_btn),
+        container(text("Settings").size(12))
+            .padding([4, 8])
+            .style(theme::tooltip_box),
+        tooltip::Position::Bottom,
+    );
+
     let header = container(
-        row![
-            brand_row,
-            status_pill,
-            space::horizontal(),
-            button(text("Import CSV").size(12))
-                .on_press(Message::PickCsvFile)
-                .padding([6, 12])
-                .style(theme::secondary_btn),
-            button(text("Settings").size(12))
-                .on_press(Message::OpenSettings)
-                .padding([6, 12])
-                .style(theme::primary_btn),
-        ]
-        .spacing(8)
-        .align_y(Alignment::Center),
+        row![brand_row, status_pill, space::horizontal(), settings_btn]
+            .spacing(8)
+            .align_y(Alignment::Center),
     )
     .width(Fill)
     .padding([10, 14])
