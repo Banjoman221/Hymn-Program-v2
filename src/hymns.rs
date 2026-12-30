@@ -1,9 +1,10 @@
-use std::fs::{self, File};
-use std::io::Read;
+use crate::config::{SafeReadError, read_regular_file_bounded};
 use std::path::Path;
 use thiserror::Error;
 
 pub const MAX_CSV_BYTES: u64 = 10 * 1024 * 1024; // 10 MiB
+pub const MAX_HYMNS: usize = 10_000;
+pub const MAX_TITLE_CHARS: usize = 256;
 
 pub const DEFAULT_HYMNLIST_CSV: &[u8] = include_bytes!("../resources/hymnlist.csv");
 
@@ -17,6 +18,8 @@ pub enum HymnLoadError {
     UnsafePath(String),
     #[error("CSV file exceeds maximum allowed size ({0} bytes)")]
     TooLarge(u64),
+    #[error("CSV file exceeds maximum allowed row count ({0} hymns)")]
+    TooManyRows(usize),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -87,7 +90,8 @@ pub fn parse_entry(entry: &str) -> (&str, &str) {
     }
 }
 
-/// Parse hymn rows from raw bytes (strips optional UTF-8 BOM, skips empty rows).
+/// Parse hymn rows from raw bytes (strips optional UTF-8 BOM, skips empty rows,
+/// enforces `MAX_HYMNS` and `MAX_TITLE_CHARS` to prevent UI DoS).
 pub fn parse_hymns_from_bytes(bytes: &[u8]) -> Result<Vec<Hymn>, HymnLoadError> {
     let text = String::from_utf8_lossy(bytes);
     let stripped = text.strip_prefix('\u{FEFF}').unwrap_or(&text);
@@ -108,41 +112,27 @@ pub fn parse_hymns_from_bytes(bytes: &[u8]) -> Result<Vec<Hymn>, HymnLoadError> 
         if trimmed.is_empty() {
             continue;
         }
+        if count >= MAX_HYMNS {
+            return Err(HymnLoadError::TooManyRows(MAX_HYMNS));
+        }
         count += 1;
+        let bounded_title: String = trimmed.chars().take(MAX_TITLE_CHARS).collect();
         hymns.push(Hymn {
             number: count,
-            title: trimmed.to_uppercase(),
+            title: bounded_title.to_uppercase(),
         });
     }
 
     Ok(hymns)
 }
 
-/// Load hymns from a filesystem path with regular-file, symlink, and size checks.
+/// Load hymns from a filesystem path atomically (O_NOFOLLOW + fstat size/type check).
 pub fn load_hymns_from_path(path: &Path) -> Result<Vec<Hymn>, HymnLoadError> {
-    let meta = fs::symlink_metadata(path)?;
-    if meta.file_type().is_symlink() {
-        return Err(HymnLoadError::UnsafePath(format!(
-            "refusing symlink: {}",
-            path.display()
-        )));
-    }
-    if !meta.is_file() {
-        return Err(HymnLoadError::UnsafePath(format!(
-            "not a regular file: {}",
-            path.display()
-        )));
-    }
-    if meta.len() > MAX_CSV_BYTES {
-        return Err(HymnLoadError::TooLarge(meta.len()));
-    }
-
-    let file = File::open(path)?;
-    let mut buf = Vec::new();
-    file.take(MAX_CSV_BYTES + 1).read_to_end(&mut buf)?;
-    if buf.len() as u64 > MAX_CSV_BYTES {
-        return Err(HymnLoadError::TooLarge(buf.len() as u64));
-    }
+    let buf = read_regular_file_bounded(path, MAX_CSV_BYTES).map_err(|err| match err {
+        SafeReadError::Io(e) => HymnLoadError::Io(e),
+        SafeReadError::UnsafePath(s) => HymnLoadError::UnsafePath(s),
+        SafeReadError::TooLarge(n) => HymnLoadError::TooLarge(n),
+    })?;
 
     parse_hymns_from_bytes(&buf)
 }

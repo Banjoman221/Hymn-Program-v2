@@ -70,6 +70,7 @@ write_atomic() {
         return 1
     fi
     tmp="$(mktemp "${dest}.tmp.XXXXXX")"
+    trap 'rm -f -- "$tmp"' RETURN
     cat > "$tmp"
     chmod "$mode" -- "$tmp"
     mv -f -- "$tmp" "$dest"
@@ -109,6 +110,7 @@ echo "Installing HymnOS to $INSTALL_DIR ..."
 mkdir -p -- "$INSTALL_DIR/resources" "$HOME/.local/share/applications"
 require_safe_path "$INSTALL_DIR"
 require_safe_path "$INSTALL_DIR/resources"
+require_safe_path "$HOME/.local/share/applications"
 chmod 700 -- "$INSTALL_DIR" "$INSTALL_DIR/resources"
 
 write_atomic "$INSTALL_DIR/hymnos" 755 < "$BINARY"

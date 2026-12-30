@@ -28,7 +28,7 @@ if (-not (Test-Path -LiteralPath $ExePath)) {
     throw "Expected release executable was not found at $ExePath"
 }
 
-New-Item -ItemType Directory -Path $DistDir -Force | Out-Null
+[System.IO.Directory]::CreateDirectory($DistDir) | Out-Null
 $DistExe = Join-Path $DistDir "HymnOS.exe"
 Copy-Item -LiteralPath $ExePath -Destination $DistExe -Force
 Write-Host "Standalone executable ready: $DistExe" -ForegroundColor Green

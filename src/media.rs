@@ -1,6 +1,6 @@
+use crate::config::{SafeReadError, read_regular_file_bounded};
 use image::{ImageFormat, ImageReader, Limits};
-use std::fs::{self, File};
-use std::io::{Cursor, Read};
+use std::io::Cursor;
 use std::path::Path;
 use thiserror::Error;
 
@@ -77,31 +77,13 @@ pub fn decode_image_bytes(bytes: &[u8]) -> Result<DecodedImage, MediaError> {
     })
 }
 
-/// Load and decode an image from disk safely (rejects symlinks, oversized files, and disallowed formats).
+/// Load and decode an image from disk safely (O_NOFOLLOW + fstat size/type check + format allowlist).
 pub fn load_image_from_path(path: &Path) -> Result<DecodedImage, MediaError> {
-    let meta = fs::symlink_metadata(path)?;
-    if meta.file_type().is_symlink() {
-        return Err(MediaError::UnsafePath(format!(
-            "refusing symlink: {}",
-            path.display()
-        )));
-    }
-    if !meta.is_file() {
-        return Err(MediaError::UnsafePath(format!(
-            "not a regular file: {}",
-            path.display()
-        )));
-    }
-    if meta.len() > MAX_IMAGE_BYTES {
-        return Err(MediaError::TooLarge(meta.len()));
-    }
-
-    let file = File::open(path)?;
-    let mut buf = Vec::new();
-    file.take(MAX_IMAGE_BYTES + 1).read_to_end(&mut buf)?;
-    if buf.len() as u64 > MAX_IMAGE_BYTES {
-        return Err(MediaError::TooLarge(buf.len() as u64));
-    }
+    let buf = read_regular_file_bounded(path, MAX_IMAGE_BYTES).map_err(|err| match err {
+        SafeReadError::Io(e) => MediaError::Io(e),
+        SafeReadError::UnsafePath(s) => MediaError::UnsafePath(s),
+        SafeReadError::TooLarge(n) => MediaError::TooLarge(n),
+    })?;
 
     decode_image_bytes(&buf)
 }

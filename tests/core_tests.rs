@@ -1,10 +1,10 @@
 use hymnos::config::{
-    AppSettings, ConfigError, MAX_CONFIG_BYTES, load_settings_from, validate_settings,
-    write_settings_to,
+    AppSettings, ConfigError, MAX_CONFIG_BYTES, load_settings_from, parse_absolute_env_dir,
+    validate_settings, write_settings_to,
 };
 use hymnos::hymns::{
-    DEFAULT_HYMNLIST_CSV, Hymn, HymnLoadError, SlideContent, load_hymns_from_path, parse_entry,
-    parse_hymns_from_bytes,
+    DEFAULT_HYMNLIST_CSV, Hymn, HymnLoadError, MAX_HYMNS, MAX_TITLE_CHARS, SlideContent,
+    load_hymns_from_path, parse_entry, parse_hymns_from_bytes,
 };
 use hymnos::media::{
     DEFAULT_BACKGROUND_PNG, MediaError, decode_image_bytes, load_image_from_path,
@@ -134,6 +134,34 @@ fn hymns_csv_parsing_handles_bom_blank_rows_html_and_parens() {
     // Bundled default CSV parses cleanly.
     let bundled = parse_hymns_from_bytes(DEFAULT_HYMNLIST_CSV).unwrap();
     assert!(bundled.len() > 400);
+}
+
+#[test]
+fn hymns_enforces_row_count_and_title_length_limits() {
+    // Oversized title is cleanly bounded to MAX_TITLE_CHARS
+    let long_title = "A".repeat(MAX_TITLE_CHARS + 100);
+    let parsed = parse_hymns_from_bytes(long_title.as_bytes()).unwrap();
+    assert_eq!(parsed.len(), 1);
+    assert_eq!(parsed[0].title.chars().count(), MAX_TITLE_CHARS);
+
+    // Exceeding MAX_HYMNS is rejected
+    let too_many = "Hymn\n".repeat(MAX_HYMNS + 1);
+    let err = parse_hymns_from_bytes(too_many.as_bytes()).unwrap_err();
+    assert!(matches!(err, HymnLoadError::TooManyRows(MAX_HYMNS)));
+}
+
+#[test]
+fn env_config_dir_rejects_relative_and_nul_paths() {
+    assert_eq!(parse_absolute_env_dir(None), None);
+    assert_eq!(parse_absolute_env_dir(Some("")), None);
+    assert_eq!(parse_absolute_env_dir(Some("relative/path")), None);
+    assert_eq!(parse_absolute_env_dir(Some("./config")), None);
+    assert_eq!(parse_absolute_env_dir(Some("/tmp/bad\0dir")), None);
+    #[cfg(unix)]
+    assert_eq!(
+        parse_absolute_env_dir(Some("/tmp/valid-config")),
+        Some(std::path::PathBuf::from("/tmp/valid-config"))
+    );
 }
 
 #[cfg(unix)]
