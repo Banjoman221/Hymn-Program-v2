@@ -132,7 +132,7 @@ class Settings(QWidget):
         self.setLayout(self.layout)
 
     def _set_preview_image(self, path):
-        pixmap = QPixmap(path) if path else QPixmap()
+        pixmap = SettingsModal.load_pixmap(path)
         if not pixmap.isNull():
             self.backGroundPreview.setPixmap(pixmap)
             self.backGroundPreview.setScaledContents(True)
@@ -151,7 +151,7 @@ class Settings(QWidget):
         if not filename:
             return
         newFileName = filename.replace("\\", "/")
-        pixmap = QPixmap(newFileName)
+        pixmap = SettingsModal.load_pixmap(newFileName)
         if pixmap.isNull():
             QMessageBox.warning(
                 self, "Invalid Image", "The selected file is not a valid image."

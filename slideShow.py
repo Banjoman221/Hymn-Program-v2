@@ -1,8 +1,11 @@
 from PyQt6.QtCore import *
 from PyQt6.QtGui import *
 from PyQt6.QtWidgets import *
+import logging
 import settingsModal as SettingsModal
 from screeninfo import get_monitors
+
+logger = logging.getLogger("HymnOS")
 
 
 class Slide(QMainWindow):
@@ -30,8 +33,8 @@ class Slide(QMainWindow):
                 if m.name == selected_monitor:
                     monWidth = m.width
                     self.move(int(m.x), int(m.y))
-        except Exception:
-            pass
+        except Exception as exc:
+            logger.warning("Could not enumerate monitors: %s", exc)
 
         scale = monWidth / Slide.BASE_WIDTH
 
@@ -46,7 +49,7 @@ class Slide(QMainWindow):
         )
 
         backGround = QLabel(self)
-        pixmap = QPixmap(hymnPic) if hymnPic else QPixmap()
+        pixmap = SettingsModal.load_pixmap(hymnPic)
         if not pixmap.isNull():
             backGround.setPixmap(pixmap)
         backGround.setScaledContents(True)

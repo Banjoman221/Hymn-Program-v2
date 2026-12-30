@@ -3,6 +3,7 @@ from PyQt6.QtGui import *
 from PyQt6.QtWidgets import *
 import csv
 import os
+import stat
 import sys
 import slideShow
 import SettingsWindow as settingsWindow
@@ -28,11 +29,17 @@ def load_hymns():
     loaded_display = []
     csv_path = SettingsModal.gettingCSVFile()
     try:
-        if os.path.getsize(csv_path) > MAX_CSV_BYTES:
+        st = os.stat(csv_path)
+        if not stat.S_ISREG(st.st_mode) or st.st_size > MAX_CSV_BYTES:
             raise ValueError(
-                f"CSV file exceeds maximum allowed size ({MAX_CSV_BYTES} bytes)"
+                f"CSV file is not a regular file or exceeds maximum allowed size ({MAX_CSV_BYTES} bytes)"
             )
         with open(csv_path, newline="", encoding="utf-8-sig", errors="replace") as csvfile:
+            fst = os.fstat(csvfile.fileno())
+            if not stat.S_ISREG(fst.st_mode) or fst.st_size > MAX_CSV_BYTES:
+                raise ValueError(
+                    f"CSV file exceeds maximum allowed size ({MAX_CSV_BYTES} bytes)"
+                )
             rows = csv.reader(csvfile)
             count = 0
             for row in rows:
@@ -509,7 +516,7 @@ class Example(QMainWindow):
                 theHymn, scale
             )
 
-            pixmap = QPixmap(hymnPicture)
+            pixmap = SettingsModal.load_pixmap(hymnPicture)
             if not pixmap.isNull():
                 self.backGround.setPixmap(pixmap)
             else:

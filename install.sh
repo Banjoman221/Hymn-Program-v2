@@ -1,8 +1,11 @@
 #!/usr/bin/env bash
 set -euo pipefail
+umask 077
 
 INSTALL_DIR="${INSTALL_DIR:-$HOME/.local/share/HymnOS}"
+INSTALL_DIR="${INSTALL_DIR%/}"
 VENV_DIR="${VENV_DIR:-$INSTALL_DIR/venv}"
+VENV_DIR="${VENV_DIR%/}"
 DESKTOP_FILE="$HOME/.local/share/applications/HymnOS.desktop"
 SOURCE_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
@@ -31,6 +34,58 @@ validate_path_var() {
 
 validate_path_var "INSTALL_DIR" "$INSTALL_DIR"
 validate_path_var "VENV_DIR" "$VENV_DIR"
+validate_path_var "DESKTOP_FILE" "$DESKTOP_FILE"
+
+if [[ "$INSTALL_DIR" == "$HOME" || "$INSTALL_DIR" == "/" ]]; then
+    echo "Error: INSTALL_DIR must be a dedicated subdirectory, not $HOME or /." >&2
+    exit 1
+fi
+
+case "$VENV_DIR" in
+    "$INSTALL_DIR"/*) ;;
+    *)
+        echo "Error: VENV_DIR must be inside INSTALL_DIR." >&2
+        exit 1
+        ;;
+esac
+
+require_safe_path() {
+    local path="$1"
+    if [[ -L "$path" ]]; then
+        echo "Error: $path must not be a symlink." >&2
+        exit 1
+    fi
+    if [[ -e "$path" && ! -O "$path" ]]; then
+        echo "Error: $path is not owned by the current user." >&2
+        exit 1
+    fi
+}
+
+write_atomic() {
+    # Replace files atomically without following symlinks at the destination.
+    local dest="$1" mode="$2" tmp
+    if [[ -L "$dest" ]]; then
+        echo "Error: refusing to overwrite symlink: $dest" >&2
+        return 1
+    fi
+    if [[ -d "$dest" ]]; then
+        echo "Error: $dest is a directory." >&2
+        return 1
+    fi
+    if [[ -e "$dest" && ! -O "$dest" ]]; then
+        echo "Error: $dest is not owned by the current user." >&2
+        return 1
+    fi
+    tmp="$(mktemp "${dest}.tmp.XXXXXX")"
+    cat > "$tmp"
+    chmod "$mode" -- "$tmp"
+    ln -f -- "$tmp" "$dest"
+    rm -f -- "$tmp"
+}
+
+require_safe_path "$INSTALL_DIR"
+require_safe_path "$VENV_DIR"
+require_safe_path "$DESKTOP_FILE"
 
 escape_desktop_exec_arg() {
     # Per the Freedesktop Desktop Entry Spec, double-quote Exec arguments
@@ -165,9 +220,12 @@ ensure_python_venv
 check_qt_libraries
 
 echo "Installing HymnOS to $INSTALL_DIR ..."
-mkdir -p "$INSTALL_DIR/resources" "$HOME/.local/share/applications"
+mkdir -p -- "$INSTALL_DIR/resources" "$HOME/.local/share/applications"
+require_safe_path "$INSTALL_DIR"
+require_safe_path "$INSTALL_DIR/resources"
+chmod 700 -- "$INSTALL_DIR" "$INSTALL_DIR/resources"
 
-install -m 644 \
+install -m 644 -- \
     "$SOURCE_DIR/main.py" \
     "$SOURCE_DIR/slideShow.py" \
     "$SOURCE_DIR/SettingsWindow.py" \
@@ -177,36 +235,35 @@ install -m 644 \
 
 for res in "$SOURCE_DIR"/resources/*; do
     if [[ -f "$res" ]]; then
-        install -m 644 "$res" "$INSTALL_DIR/resources/"
+        install -m 644 -- "$res" "$INSTALL_DIR/resources/"
     fi
 done
 
 echo "Creating virtual environment..."
+require_safe_path "$VENV_DIR"
 "$PYTHON" -m venv "$VENV_DIR"
 "$VENV_DIR/bin/pip" install -r "$INSTALL_DIR/requirements.txt"
 
 ESCAPED_INSTALL_DIR="$(printf '%q' "$INSTALL_DIR")"
 ESCAPED_VENV_PYTHON="$(printf '%q' "$VENV_DIR/bin/python")"
-{
-    printf '#!/usr/bin/env bash\n'
-    printf 'set -euo pipefail\n'
-    printf 'cd -- %s\n' "$ESCAPED_INSTALL_DIR"
-    printf 'exec %s main.py "$@"\n' "$ESCAPED_VENV_PYTHON"
-} > "$INSTALL_DIR/hymnos"
-chmod 755 "$INSTALL_DIR/hymnos"
+write_atomic "$INSTALL_DIR/hymnos" 755 <<EOF
+#!/usr/bin/env bash
+set -euo pipefail
+cd -- $ESCAPED_INSTALL_DIR
+exec $ESCAPED_VENV_PYTHON main.py "\$@"
+EOF
 
 ESCAPED_EXEC="$(escape_desktop_exec_arg "$INSTALL_DIR/hymnos")"
-{
-    printf '[Desktop Entry]\n'
-    printf 'Name=HymnOS\n'
-    printf 'Comment=A PowerPoint type program for displaying hymns\n'
-    printf 'Exec=%s\n' "$ESCAPED_EXEC"
-    printf 'Icon=%s\n' "$INSTALL_DIR/resources/gospel.png"
-    printf 'Terminal=false\n'
-    printf 'Type=Application\n'
-    printf 'Categories=Utility;AudioVideo;\n'
-} > "$DESKTOP_FILE"
-chmod 644 "$DESKTOP_FILE"
+write_atomic "$DESKTOP_FILE" 644 <<EOF
+[Desktop Entry]
+Name=HymnOS
+Comment=A PowerPoint type program for displaying hymns
+Exec=$ESCAPED_EXEC
+Icon=$INSTALL_DIR/resources/gospel.png
+Terminal=false
+Type=Application
+Categories=Utility;AudioVideo;
+EOF
 
 if command -v update-desktop-database >/dev/null 2>&1; then
     update-desktop-database "$HOME/.local/share/applications" >/dev/null 2>&1 || true

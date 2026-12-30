@@ -5,12 +5,19 @@ import inspect
 import json
 import logging
 import os
+import stat
 import sys
 import tempfile
 import traceback
 from screeninfo import get_monitors
 
 logger = logging.getLogger("HymnOS")
+
+MAX_SETTINGS_BYTES = 64 * 1024  # 64 KiB cap to prevent memory exhaustion
+MAX_SETTINGS_PATH_CHARS = 4096
+MAX_IMAGE_BYTES = 20 * 1024 * 1024  # 20 MB cap for background images
+MAX_IMAGE_DIM = 8192  # cap decoded image dimensions (decompression bombs)
+ALLOWED_IMAGE_FORMATS = {b"png", b"jpg", b"jpeg", b"bmp"}
 
 
 def safe(func):
@@ -98,7 +105,11 @@ def _validate_settings(raw):
 
     for key in ("background", "monitor", "csvFile", "powerpoint"):
         val = raw.get(key)
-        if isinstance(val, str) and "\x00" not in val:
+        if (
+            isinstance(val, str)
+            and "\x00" not in val
+            and len(val) <= MAX_SETTINGS_PATH_CHARS
+        ):
             merged[key] = val
 
     dark = raw.get("darkmode")
@@ -108,13 +119,52 @@ def _validate_settings(raw):
     return merged
 
 
+def _is_regular_file(path, max_bytes, allow_symlinks=True):
+    """Return True for a regular file within max_bytes, optionally rejecting symlinks."""
+    try:
+        st = os.stat(path) if allow_symlinks else os.lstat(path)
+    except OSError:
+        return False
+    return stat.S_ISREG(st.st_mode) and st.st_size <= max_bytes
+
+
+def _read_bounded_json(path):
+    """Read and parse settings JSON with a strict size cap and no symlink following."""
+    try:
+        st = os.lstat(path)
+    except FileNotFoundError:
+        raise
+    except OSError as exc:
+        raise ValueError(f"Unreadable settings file: {path}") from exc
+    if not stat.S_ISREG(st.st_mode) or st.st_size > MAX_SETTINGS_BYTES:
+        raise ValueError(f"Unsafe or oversized settings file: {path}")
+    with open(path, "r", encoding="utf-8") as f:
+        content = f.read(MAX_SETTINGS_BYTES + 1)
+    if len(content) > MAX_SETTINGS_BYTES:
+        raise ValueError(f"Settings file exceeds maximum allowed size: {path}")
+    return json.loads(content)
+
+
+def _ensure_safe_config_dir():
+    """Refuse to use a symlinked or foreign-owned configuration directory."""
+    if os.path.islink(CONFIG_DIR):
+        raise OSError(f"Configuration directory must not be a symlink: {CONFIG_DIR}")
+    if os.name == "posix" and os.path.isdir(CONFIG_DIR):
+        if os.stat(CONFIG_DIR).st_uid != os.getuid():
+            raise OSError(
+                f"Configuration directory is not owned by this user: {CONFIG_DIR}"
+            )
+
+
 def write_json_file(data, filepath=None):
     """Atomically write validated settings JSON with restrictive permissions."""
     target = filepath or jsonFile
     validated = _validate_settings(data)
     target_dir = os.path.dirname(os.path.abspath(target))
+    if target == jsonFile:
+        _ensure_safe_config_dir()
     os.makedirs(target_dir, exist_ok=True)
-    if os.name == "posix":
+    if target == jsonFile and os.name == "posix":
         try:
             os.chmod(target_dir, 0o700)
         except OSError:
@@ -124,6 +174,8 @@ def write_json_file(data, filepath=None):
         prefix=".Setting.", suffix=".tmp", dir=target_dir
     )
     try:
+        if os.path.islink(target):
+            raise OSError(f"Refusing to overwrite symlink: {target}")
         if os.name == "posix":
             try:
                 os.fchmod(fd, 0o600)
@@ -142,6 +194,30 @@ def write_json_file(data, filepath=None):
         raise
 
     return validated
+
+
+def load_pixmap(path):
+    """Load an image with file-size, dimension, and format restrictions."""
+    if not path or not isinstance(path, str):
+        return QPixmap()
+    if not _is_regular_file(path, MAX_IMAGE_BYTES):
+        return QPixmap()
+    reader = QImageReader(path)
+    size = reader.size()
+    if (
+        not size.isValid()
+        or size.width() <= 0
+        or size.height() <= 0
+        or size.width() > MAX_IMAGE_DIM
+        or size.height() > MAX_IMAGE_DIM
+    ):
+        return QPixmap()
+    if bytes(reader.format()).lower() not in ALLOWED_IMAGE_FORMATS:
+        return QPixmap()
+    image = reader.read()
+    if image.isNull():
+        return QPixmap()
+    return QPixmap.fromImage(image)
 
 
 def style_line_edits(enabled):
@@ -186,20 +262,31 @@ def apply_dark_mode(enabled):
     style_line_edits(enabled)
 
 
+def _read_legacy_settings():
+    """Recover settings from the legacy in-app file, keeping paths inside APP_DIR."""
+    initial = dict(defaultDictionary)
+    try:
+        merged = _validate_settings(_read_bounded_json(legacy_json_file))
+    except (OSError, json.JSONDecodeError, ValueError, TypeError):
+        return initial
+    app_root = os.path.realpath(APP_DIR).rstrip(os.sep) + os.sep
+    for key in ("background", "csvFile", "powerpoint"):
+        val = merged[key]
+        if os.path.isabs(val) and not os.path.realpath(val).startswith(app_root):
+            merged[key] = defaultDictionary[key]
+    return merged
+
+
 def read_json_file(filepath=None):
     target = filepath or jsonFile
     try:
-        with open(target, "r", encoding="utf-8") as f:
-            raw = json.load(f)
-        return _validate_settings(raw)
+        return _validate_settings(_read_bounded_json(target))
     except FileNotFoundError:
-        initial = dict(defaultDictionary)
-        if target == jsonFile and os.path.isfile(legacy_json_file):
-            try:
-                with open(legacy_json_file, "r", encoding="utf-8") as lf:
-                    initial = _validate_settings(json.load(lf))
-            except (OSError, json.JSONDecodeError, ValueError, TypeError):
-                initial = dict(defaultDictionary)
+        initial = (
+            _read_legacy_settings()
+            if target == jsonFile
+            else dict(defaultDictionary)
+        )
         try:
             return write_json_file(initial, target)
         except OSError as exc:
