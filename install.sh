@@ -7,8 +7,7 @@ DESKTOP_FILE="$HOME/.local/share/applications/HymnOS.desktop"
 SOURCE_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
 PKG_MANAGER=""
-PKG_INSTALL_CMD=""
-SYSTEM_PKGS=""
+INSTALL_SYSTEM_DEPS=""
 
 for arg in "$@"; do
     case "$arg" in
@@ -17,11 +16,39 @@ for arg in "$@"; do
     esac
 done
 
+validate_path_var() {
+    local name="$1"
+    local val="$2"
+    if [[ -z "$val" ]]; then
+        echo "Error: $name must not be empty." >&2
+        exit 1
+    fi
+    if [[ "$val" == *$'\n'* || "$val" == *$'\r'* ]]; then
+        echo "Error: $name must not contain newline characters." >&2
+        exit 1
+    fi
+}
+
+validate_path_var "INSTALL_DIR" "$INSTALL_DIR"
+validate_path_var "VENV_DIR" "$VENV_DIR"
+
+escape_desktop_exec_arg() {
+    # Per the Freedesktop Desktop Entry Spec, double-quote Exec arguments
+    # and escape \, ", `, $, and % (%%).
+    local s="$1"
+    s="${s//\\/\\\\}"
+    s="${s//\"/\\\"}"
+    s="${s//\`/\\\`}"
+    s="${s//\$/\\\$}"
+    s="${s//%/%%}"
+    printf '"%s"' "$s"
+}
+
 detect_python() {
     if command -v python3 >/dev/null 2>&1; then
-        echo "$(command -v python3)"
+        command -v python3
     elif command -v python >/dev/null 2>&1; then
-        echo "$(command -v python)"
+        command -v python
     else
         echo ""
     fi
@@ -30,32 +57,18 @@ detect_python() {
 detect_pkg_manager() {
     if command -v apt-get >/dev/null 2>&1; then
         PKG_MANAGER="apt"
-        PKG_INSTALL_CMD="sudo apt-get update && sudo apt-get install -y --no-install-recommends"
-        SYSTEM_PKGS="python3 python3-venv python3-pip libxcb-cursor0 libegl1 libgl1 libxkbcommon-x11-0 fontconfig libdbus-1-3"
     elif command -v dnf >/dev/null 2>&1; then
         PKG_MANAGER="dnf"
-        PKG_INSTALL_CMD="sudo dnf install -y"
-        SYSTEM_PKGS="python3 python3-pip python3-virtualenv libxcb-cursor mesa-libEGL mesa-libGL libxkbcommon-x11 fontconfig dbus-libs"
     elif command -v zypper >/dev/null 2>&1; then
         PKG_MANAGER="zypper"
-        PKG_INSTALL_CMD="sudo zypper install -y"
-        SYSTEM_PKGS="python3 python3-pip python3-virtualenv libxcb-cursor0 Mesa-libEGL1 Mesa-libGL1 libxkbcommon-x11-0 fontconfig libdbus-1-3"
     elif command -v pacman >/dev/null 2>&1; then
         PKG_MANAGER="pacman"
-        PKG_INSTALL_CMD="sudo pacman -S --noconfirm --needed"
-        SYSTEM_PKGS="python python-pip xcb-cursor mesa libxkbcommon-x11 fontconfig"
     elif command -v apk >/dev/null 2>&1; then
         PKG_MANAGER="apk"
-        PKG_INSTALL_CMD="sudo apk add"
-        SYSTEM_PKGS="python3 py3-pip py3-virtualenv libxcb-util-cursor mesa-gl libxkbcommon-x11 fontconfig"
     elif command -v xbps-install >/dev/null 2>&1; then
         PKG_MANAGER="xbps"
-        PKG_INSTALL_CMD="sudo xbps-install -y"
-        SYSTEM_PKGS="python3 python3-pip libxcb-cursor mesa libxkbcommon-x11-util fontconfig"
     elif command -v emerge >/dev/null 2>&1; then
         PKG_MANAGER="emerge"
-        PKG_INSTALL_CMD="sudo emerge --ask=n --quiet"
-        SYSTEM_PKGS="dev-lang/python dev-python/pip dev-python/virtualenv x11-libs/libxcb media-libs/mesa x11-libs/libxkbcommon media-libs/fontconfig"
     fi
 }
 
@@ -67,7 +80,39 @@ install_system_deps() {
         exit 1
     fi
     echo "Installing system dependencies with $PKG_MANAGER ..."
-    if ! eval "$PKG_INSTALL_CMD $SYSTEM_PKGS"; then
+    local status=0
+    case "$PKG_MANAGER" in
+        apt)
+            sudo apt-get update && sudo apt-get install -y --no-install-recommends \
+                python3 python3-venv python3-pip libxcb-cursor0 libegl1 libgl1 libxkbcommon-x11-0 fontconfig libdbus-1-3 || status=$?
+            ;;
+        dnf)
+            sudo dnf install -y \
+                python3 python3-pip python3-virtualenv libxcb-cursor mesa-libEGL mesa-libGL libxkbcommon-x11 fontconfig dbus-libs || status=$?
+            ;;
+        zypper)
+            sudo zypper install -y \
+                python3 python3-pip python3-virtualenv libxcb-cursor0 Mesa-libEGL1 Mesa-libGL1 libxkbcommon-x11-0 fontconfig libdbus-1-3 || status=$?
+            ;;
+        pacman)
+            sudo pacman -S --noconfirm --needed \
+                python python-pip xcb-cursor mesa libxkbcommon-x11 fontconfig || status=$?
+            ;;
+        apk)
+            sudo apk add \
+                python3 py3-pip py3-virtualenv libxcb-util-cursor mesa-gl libxkbcommon-x11 fontconfig || status=$?
+            ;;
+        xbps)
+            sudo xbps-install -y \
+                python3 python3-pip libxcb-cursor mesa libxkbcommon-x11-util fontconfig || status=$?
+            ;;
+        emerge)
+            sudo emerge --ask=n --quiet \
+                dev-lang/python dev-python/pip dev-python/virtualenv x11-libs/libxcb media-libs/mesa x11-libs/libxkbcommon media-libs/fontconfig || status=$?
+            ;;
+    esac
+
+    if [[ "$status" -ne 0 ]]; then
         echo "Warning: system package installation reported errors." >&2
         echo "Install the missing Python/Qt packages for your distro manually, then rerun without --system-deps." >&2
         exit 1
@@ -75,18 +120,19 @@ install_system_deps() {
 }
 
 ensure_python_venv() {
-    TMPVENV="$(mktemp -d)/venv"
-    if ! "$PYTHON" -m venv "$TMPVENV" >/dev/null 2>&1; then
-        rm -rf "${TMPVENV%/venv}"
+    local tmpdir
+    tmpdir="$(mktemp -d)"
+    trap 'rm -rf -- "$tmpdir"' RETURN
+    if ! "$PYTHON" -m venv "$tmpdir/venv" >/dev/null 2>&1; then
         echo "Error: '$PYTHON' cannot create virtual environments." >&2
         echo "Install Python with venv support (e.g. python3-venv / python3-virtualenv) for your distro, then rerun." >&2
         exit 1
     fi
-    rm -rf "${TMPVENV%/venv}"
 }
 
 check_qt_libraries() {
-    missing=()
+    local missing=()
+    local lib
     for lib in libxcb-cursor.so.0 libEGL.so.1 libGL.so.1 libxkbcommon-x11.so.0; do
         if ! ldconfig -p 2>/dev/null | grep -qF "$lib"; then
             missing+=("$lib")
@@ -102,14 +148,14 @@ check_qt_libraries() {
 
 PYTHON="${PYTHON:-$(detect_python)}"
 
-if [[ -n "${INSTALL_SYSTEM_DEPS:-}" ]]; then
+if [[ -n "$INSTALL_SYSTEM_DEPS" ]]; then
     install_system_deps
     PYTHON="${PYTHON:-$(detect_python)}"
 fi
 
 if [[ -z "$PYTHON" ]]; then
     echo "Error: Python 3 was not found." >&2
-    if [[ -z "${INSTALL_SYSTEM_DEPS:-}" ]]; then
+    if [[ -z "$INSTALL_SYSTEM_DEPS" ]]; then
         echo "Rerun with './install.sh --system-deps' to install Python for your distro." >&2
     fi
     exit 1
@@ -119,39 +165,48 @@ ensure_python_venv
 check_qt_libraries
 
 echo "Installing HymnOS to $INSTALL_DIR ..."
-mkdir -p "$INSTALL_DIR" "$HOME/.local/share/applications"
+mkdir -p "$INSTALL_DIR/resources" "$HOME/.local/share/applications"
 
-cp -r \
+install -m 644 \
     "$SOURCE_DIR/main.py" \
     "$SOURCE_DIR/slideShow.py" \
     "$SOURCE_DIR/SettingsWindow.py" \
     "$SOURCE_DIR/settingsModal.py" \
-    "$SOURCE_DIR/resources" \
+    "$SOURCE_DIR/requirements.txt" \
     "$INSTALL_DIR/"
+
+for res in "$SOURCE_DIR"/resources/*; do
+    if [[ -f "$res" ]]; then
+        install -m 644 "$res" "$INSTALL_DIR/resources/"
+    fi
+done
 
 echo "Creating virtual environment..."
 "$PYTHON" -m venv "$VENV_DIR"
-"$VENV_DIR/bin/pip" install --upgrade pip
-"$VENV_DIR/bin/pip" install PyQt6 screeninfo
+"$VENV_DIR/bin/pip" install -r "$INSTALL_DIR/requirements.txt"
 
-cat > "$INSTALL_DIR/hymnos" <<EOF
-#!/usr/bin/env bash
-cd "$INSTALL_DIR"
-exec "$VENV_DIR/bin/python" main.py
-EOF
-chmod +x "$INSTALL_DIR/hymnos"
+ESCAPED_INSTALL_DIR="$(printf '%q' "$INSTALL_DIR")"
+ESCAPED_VENV_PYTHON="$(printf '%q' "$VENV_DIR/bin/python")"
+{
+    printf '#!/usr/bin/env bash\n'
+    printf 'set -euo pipefail\n'
+    printf 'cd -- %s\n' "$ESCAPED_INSTALL_DIR"
+    printf 'exec %s main.py "$@"\n' "$ESCAPED_VENV_PYTHON"
+} > "$INSTALL_DIR/hymnos"
+chmod 755 "$INSTALL_DIR/hymnos"
 
-cat > "$DESKTOP_FILE" <<EOF
-[Desktop Entry]
-Name=HymnOS
-Comment=A PowerPoint type program for displaying hymns
-Exec=$INSTALL_DIR/hymnos
-Icon=$INSTALL_DIR/resources/gospel.png
-Terminal=false
-Type=Application
-Categories=Utility;AudioVideo;
-EOF
-chmod +x "$DESKTOP_FILE"
+ESCAPED_EXEC="$(escape_desktop_exec_arg "$INSTALL_DIR/hymnos")"
+{
+    printf '[Desktop Entry]\n'
+    printf 'Name=HymnOS\n'
+    printf 'Comment=A PowerPoint type program for displaying hymns\n'
+    printf 'Exec=%s\n' "$ESCAPED_EXEC"
+    printf 'Icon=%s\n' "$INSTALL_DIR/resources/gospel.png"
+    printf 'Terminal=false\n'
+    printf 'Type=Application\n'
+    printf 'Categories=Utility;AudioVideo;\n'
+} > "$DESKTOP_FILE"
+chmod 644 "$DESKTOP_FILE"
 
 if command -v update-desktop-database >/dev/null 2>&1; then
     update-desktop-database "$HOME/.local/share/applications" >/dev/null 2>&1 || true

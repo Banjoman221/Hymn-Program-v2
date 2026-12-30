@@ -1,141 +1,187 @@
 from PyQt6.QtCore import *
 from PyQt6.QtGui import *
 from PyQt6.QtWidgets import *
+import os
 import settingsModal as SettingsModal
-import os, sys
-import json
-from screeninfo import get_monitors
 
-mainPath = os.getcwd()
-new_parentDirectory = mainPath.replace('\\','/') 
-print(new_parentDirectory)
-
-jsonFile = os.path.join(new_parentDirectory,"backend/Setting.json")
-
-dictionary = {
-    'background': SettingsModal.gettingHymnName(),
-    'monitor': SettingsModal.gettingMonitor(),
-    'csvFile': SettingsModal.gettingCSVFile(),
-    'powerpoint': SettingsModal.gettingPowerpoint(),
-    'darkmode': SettingsModal.gettingDarkMode()
-}
 
 def nonPrimaryMonitors():
-    monitors = []
-    for m in get_monitors():
-        if(m.name != SettingsModal.gettingMonitor()):
-            monitors.append(m.name)
+    current = SettingsModal.gettingMonitor()
+    return [m for m in SettingsModal.get_available_monitors() if m != current]
 
-    return monitors 
 
-def get_CSV_File(self):
-    filename, _ = QFileDialog.getOpenFileName(self, "Select Image", "", "CSV Files (*.csv)")
-    if filename:
-        print(filename)
-        dictionary['csvFile'] = filename
-        print(dictionary['csvFile'])
+def get_CSV_File(parent):
+    filename, _ = QFileDialog.getOpenFileName(
+        parent, "Select CSV File", "", "CSV Files (*.csv)"
+    )
+    if not filename:
+        return
+    if not os.path.isfile(filename):
+        QMessageBox.warning(parent, "Invalid File", "The selected CSV file could not be found.")
+        return
 
-        json_object = json.dumps(dictionary, indent=4)
-        with open(jsonFile, "w") as outfile:
-            outfile.write(json_object)
-    print("importing CSV file......")
+    settings = SettingsModal.read_json_file()
+    settings["csvFile"] = filename
+    try:
+        SettingsModal.write_json_file(settings)
+    except OSError as exc:
+        QMessageBox.warning(parent, "Save Failed", f"Could not save settings: {exc}")
+        return
 
-def get_Powerpoint(self):
-    filename, _ = QFileDialog.getOpenFileName(self, "Select Powerpoint", "", "Powerpoint Files (*.pptx)")
-    if filename:
-        print(filename)
-        dictionary['powerpoint'] = filename
-        print(dictionary['powerpoint'])
+    if hasattr(parent, "reload_hymns"):
+        parent.reload_hymns()
 
-        json_object = json.dumps(dictionary, indent=4)
-        with open(jsonFile, "w") as outfile:
-            outfile.write(json_object)
 
-    print("importing powerpoint......")
+def get_Powerpoint(parent):
+    filename, _ = QFileDialog.getOpenFileName(
+        parent, "Select Powerpoint", "", "Powerpoint Files (*.pptx)"
+    )
+    if not filename:
+        return
+    if not os.path.isfile(filename):
+        QMessageBox.warning(
+            parent, "Invalid File", "The selected PowerPoint file could not be found."
+        )
+        return
+
+    settings = SettingsModal.read_json_file()
+    settings["powerpoint"] = filename
+    try:
+        SettingsModal.write_json_file(settings)
+    except OSError as exc:
+        QMessageBox.warning(parent, "Save Failed", f"Could not save settings: {exc}")
+
 
 class Settings(QWidget):
-    def __init__(self,hymnPic):
+    def __init__(self, hymnPic):
         super().__init__()
+        self.setWindowTitle("Settings")
         self.setGeometry(200, 100, 500, 400)
         self.setFixedSize(500, 400)
-        
+
+        self.pendingSettings = SettingsModal.read_json_file()
         self.layout = QGridLayout()
 
         self.backGroundPreview = QLabel()
-        self.backGroundPreview.setStyleSheet("border-image: url('" + hymnPic + "');")
+        self.backGroundPreview.setTextFormat(Qt.TextFormat.PlainText)
+        self.backGroundPreview.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.backGroundPreview.setFixedHeight(180)
         self.backGroundPreview.setFixedWidth(300)
-        self.layout.addWidget(self.backGroundPreview, 0, 0, Qt.AlignmentFlag.AlignCenter)
+        self._set_preview_image(hymnPic)
+        self.layout.addWidget(
+            self.backGroundPreview, 0, 0, Qt.AlignmentFlag.AlignCenter
+        )
 
-        self.backGroundSetting = QLabel(hymnPic)
-        self.layout.addWidget(self.backGroundSetting, 1, 0, Qt.AlignmentFlag.AlignCenter)
+        self.backGroundSetting = QLabel()
+        self.backGroundSetting.setTextFormat(Qt.TextFormat.PlainText)
+        self.backGroundSetting.setText(hymnPic)
+        self.layout.addWidget(
+            self.backGroundSetting, 1, 0, Qt.AlignmentFlag.AlignCenter
+        )
 
-        self.changeBackgroundButton = QPushButton('Upload New BackGround')
-        self.changeBackgroundButton.clicked.connect(SettingsModal.safe(lambda: self.uploadingNewBackground()))
-        self.layout.addWidget(self.changeBackgroundButton, 2,0, Qt.AlignmentFlag.AlignRight)
+        self.changeBackgroundButton = QPushButton("Upload New BackGround")
+        self.changeBackgroundButton.clicked.connect(
+            SettingsModal.safe(lambda: self.uploadingNewBackground())
+        )
+        self.layout.addWidget(
+            self.changeBackgroundButton, 2, 0, Qt.AlignmentFlag.AlignRight
+        )
 
         self.settingsRow = QHBoxLayout()
         self.settingsRow.setSpacing(10)
-        self.settingsRow.addWidget(QLabel('Monitors:'))
+        self.settingsRow.addWidget(QLabel("Monitors:"))
         self.monitorSelect = QComboBox()
-        self.monitorSelect.addItem(SettingsModal.gettingMonitor())
+        current_monitor = self.pendingSettings["monitor"]
+        if current_monitor:
+            self.monitorSelect.addItem(current_monitor)
         self.monitorSelect.addItems(nonPrimaryMonitors())
         self.monitorSelect.setFixedWidth(180)
-        self.monitorSelect.activated.connect(SettingsModal.safe(self.setMonitorSettings))
+        self.monitorSelect.activated.connect(
+            SettingsModal.safe(self.setMonitorSettings)
+        )
         self.settingsRow.addWidget(self.monitorSelect)
         self.settingsRow.addStretch()
-        self.settingsRow.addWidget(QLabel('   Dark Mode:'))
+        self.settingsRow.addWidget(QLabel("   Dark Mode:"))
         self.darkModeCheckbox = QCheckBox()
-        self.darkModeCheckbox.setChecked(SettingsModal.gettingDarkMode())
-        self.darkModeCheckbox.toggled.connect(SettingsModal.safe(self.setDarkModeSetting))
+        self.darkModeCheckbox.setChecked(bool(self.pendingSettings["darkmode"]))
+        self.darkModeCheckbox.toggled.connect(
+            SettingsModal.safe(self.setDarkModeSetting)
+        )
         self.settingsRow.addWidget(self.darkModeCheckbox)
 
         self.darkLayoutWidget = QWidget()
         self.darkLayoutWidget.setLayout(self.settingsRow)
-        self.layout.addWidget(self.darkLayoutWidget, 3, 0, Qt.AlignmentFlag.AlignLeft)
+        self.layout.addWidget(
+            self.darkLayoutWidget, 3, 0, Qt.AlignmentFlag.AlignLeft
+        )
 
-        self.saveButton = QPushButton('Save')
-        self.saveButton.clicked.connect(SettingsModal.safe(lambda: self.savingSetting()))
-        self.layout.addWidget(self.saveButton , 4,0, Qt.AlignmentFlag.AlignLeft)
-        
-        self.saveButton = QPushButton('Save and Exit')
-        self.saveButton.clicked.connect(SettingsModal.safe(lambda: self. savingSettingAndExit()))
-        self.layout.addWidget(self.saveButton , 4,0, Qt.AlignmentFlag.AlignRight)
-        
+        self.saveButton = QPushButton("Save")
+        self.saveButton.clicked.connect(
+            SettingsModal.safe(lambda: self.savingSetting())
+        )
+        self.layout.addWidget(self.saveButton, 4, 0, Qt.AlignmentFlag.AlignLeft)
+
+        self.saveAndExitButton = QPushButton("Save and Exit")
+        self.saveAndExitButton.clicked.connect(
+            SettingsModal.safe(lambda: self.savingSettingAndExit())
+        )
+        self.layout.addWidget(
+            self.saveAndExitButton, 4, 0, Qt.AlignmentFlag.AlignRight
+        )
+
         self.setLayout(self.layout)
 
+    def _set_preview_image(self, path):
+        pixmap = QPixmap(path) if path else QPixmap()
+        if not pixmap.isNull():
+            self.backGroundPreview.setPixmap(pixmap)
+            self.backGroundPreview.setScaledContents(True)
+            self.backGroundPreview.setText("")
+        else:
+            self.backGroundPreview.setPixmap(QPixmap())
+            self.backGroundPreview.setText("No Preview")
+
     def uploadingNewBackground(self):
-        filename, _ = QFileDialog.getOpenFileName(self, "Select Image", "", "Image Files (*.png *.jpg *bmp)")
-        if filename:
-            print(filename)
-            newFileName = filename.replace("\\","/")
-            hymnPic = newFileName 
-            hymnImage = "border-image: url('" + newFileName + "');"
+        filename, _ = QFileDialog.getOpenFileName(
+            self,
+            "Select Image",
+            "",
+            "Image Files (*.png *.jpg *.jpeg *.bmp)",
+        )
+        if not filename:
+            return
+        newFileName = filename.replace("\\", "/")
+        pixmap = QPixmap(newFileName)
+        if pixmap.isNull():
+            QMessageBox.warning(
+                self, "Invalid Image", "The selected file is not a valid image."
+            )
+            return
 
-            self.backGroundPreview.setStyleSheet(hymnImage)
-            self.backGroundSetting.setText(newFileName)
-
-            dictionary['background'] = newFileName
+        self._set_preview_image(newFileName)
+        self.backGroundSetting.setText(newFileName)
+        self.pendingSettings["background"] = newFileName
 
     def savingSetting(self):
-        json_object = json.dumps(dictionary, indent=4)
-        with open(jsonFile , "w") as outfile:
-            outfile.write(json_object)
+        try:
+            current = SettingsModal.read_json_file()
+            current.update(self.pendingSettings)
+            SettingsModal.write_json_file(current)
+            return True
+        except OSError as exc:
+            QMessageBox.warning(
+                self, "Save Failed", f"Could not save settings: {exc}"
+            )
+            return False
 
     def savingSettingAndExit(self):
-        json_object = json.dumps(dictionary, indent=4)
-        with open(jsonFile , "w") as outfile:
-            outfile.write(json_object)
-
-        self.close()
+        if self.savingSetting():
+            self.close()
 
     def setMonitorSettings(self, index):
-        ctext = self.monitorSelect.itemText(index) 
-        print(ctext)
-        dictionary['monitor'] = ctext
+        ctext = self.monitorSelect.itemText(index)
+        self.pendingSettings["monitor"] = ctext
 
     def setDarkModeSetting(self, checked):
-        print(checked)
-        dictionary['darkmode'] = checked
-        SettingsModal.apply_dark_mode(checked)   
-
+        self.pendingSettings["darkmode"] = bool(checked)
+        SettingsModal.apply_dark_mode(bool(checked))

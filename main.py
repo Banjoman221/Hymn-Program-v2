@@ -1,30 +1,57 @@
 from PyQt6.QtCore import *
 from PyQt6.QtGui import *
 from PyQt6.QtWidgets import *
-import os, sys
 import csv
+import os
+import sys
 import slideShow
 import SettingsWindow as settingsWindow
 import settingsModal as SettingsModal
 
-mainPath = os.getcwd()
-
+MAX_CSV_BYTES = 10 * 1024 * 1024  # 10 MB cap to prevent memory exhaustion
 
 data = []
 data2 = []
-dataNumbers = 0
 
-# Accessing CSV file and adding to an array to be accessed later
-try:
-    hymn = SettingsModal.gettingCSVFile()
-    with open(hymn, newline="") as csvfile:
-        rows = csv.reader(csvfile)
-        for row in rows:
-            dataNumbers += 1
-            data.append(row[0].upper())
-            data2.append(str(dataNumbers) + ") " + row[0].upper())
-except (FileNotFoundError, IndexError) as e:
-    print("Could not load hymn list:", e)
+
+def parse_entry(entry):
+    """Split a '<number>) <title>' list entry safely."""
+    num, sep, title = str(entry).partition(")")
+    if not sep:
+        return "", str(entry)
+    return num, title
+
+
+def load_hymns():
+    """Load hymns from the configured CSV file safely."""
+    loaded_titles = []
+    loaded_display = []
+    csv_path = SettingsModal.gettingCSVFile()
+    try:
+        if os.path.getsize(csv_path) > MAX_CSV_BYTES:
+            raise ValueError(
+                f"CSV file exceeds maximum allowed size ({MAX_CSV_BYTES} bytes)"
+            )
+        with open(csv_path, newline="", encoding="utf-8-sig", errors="replace") as csvfile:
+            rows = csv.reader(csvfile)
+            count = 0
+            for row in rows:
+                if not row or not row[0].strip():
+                    continue
+                count += 1
+                title = row[0].strip().upper()
+                loaded_titles.append(title)
+                loaded_display.append(f"{count}) {title}")
+    except (OSError, csv.Error, ValueError) as e:
+        print("Could not load hymn list:", e, file=sys.stderr)
+
+    data.clear()
+    data.extend(loaded_titles)
+    data2.clear()
+    data2.extend(loaded_display)
+
+
+load_hymns()
 
 
 class Example(QMainWindow):
@@ -72,6 +99,7 @@ class Example(QMainWindow):
         self.previewLayout.addLayout(self.previewOverlay, 0, 0)
 
         self.hymnName = QLabel()
+        self.hymnName.setTextFormat(Qt.TextFormat.PlainText)
         self.hymnName.setText("")
         self.hymnName.setWordWrap(True)
         self.hymnName.setAlignment(
@@ -80,6 +108,7 @@ class Example(QMainWindow):
         self.previewOverlay.addWidget(self.hymnName)
 
         self.hymnNum = QLabel()
+        self.hymnNum.setTextFormat(Qt.TextFormat.PlainText)
         self.hymnNum.setText("")
         self.hymnNum.setAlignment(
             Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignHCenter
@@ -87,6 +116,7 @@ class Example(QMainWindow):
         self.previewOverlay.addWidget(self.hymnNum)
 
         self.preview = QLabel("No Preview", self.previewContainer)
+        self.preview.setTextFormat(Qt.TextFormat.PlainText)
         self.preview.setStyleSheet("font-family: ALGERIAN; font-size: 40px;")
         self.preview.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.preview.setGeometry(0, 0, self.previewWidth, self.previewHeight)
@@ -95,9 +125,6 @@ class Example(QMainWindow):
         self.le.setFocus()
         self.le.setPlaceholderText("Enter Page Number or Name of Hymn:")
         self.le.setClearButtonEnabled(True)
-        onlyInt = QIntValidator()
-        onlyInt.setRange(2, 479)
-        # self.le.setValidator(onlyInt)
         self.le.setSizePolicy(
             QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed
         )
@@ -273,19 +300,24 @@ class Example(QMainWindow):
 
         self.show()
 
+    def reload_hymns(self):
+        load_hymns()
+        self.le.clear()
+        self.listHymn.clear()
+        self.listHymn.addItems(data2)
+        self.creating_Preview("", "", "")
+
     def showPowerPoint(self, ppi):
-        print("showing.....")
-        print(ppi)
         if self.btn2.text() == "Start":
             self.w = slideShow.Slide("", "", ppi)
             self.btn2.setText("Stop")
             self.w.closed.connect(self.on_slide_closed)
             self.w.show()
         elif self.btn2.text() == "Stop":
-            # self.creating_Preview("","","")
             self.btn2.setText("Start")
-            self.w.close()
-            self.w = None
+            if self.w is not None:
+                self.w.close()
+                self.w = None
 
     def on_slide_closed(self):
         self.btn2.setText("Start")
@@ -299,8 +331,7 @@ class Example(QMainWindow):
         self.queueIndex = idx
         self.queueList.setCurrentRow(idx)
         entry = self.playlist[idx]
-        hymn = str(entry.split(")")[1])
-        num = str(entry.split(")")[0])
+        num, hymn = parse_entry(entry)
         self.w = slideShow.Slide(hymn, num, SettingsModal.gettingHymnName())
         self.w.closed.connect(self.on_slide_closed)
         self.btn2.setText("Stop")
@@ -390,27 +421,24 @@ class Example(QMainWindow):
         self.s.show()
 
     def update_file(self):
-        print("updating....")
+        pass
 
     def printListItems(self, i):
         if i is None:
             return
-        print(i.text())
-
+        _, selected_title = parse_entry(i.text())
         for j in data2:
-            if str(i.text().split(")")[1]).lower() in j.lower():
-                self.num = j.split(")")[0]
-
+            if selected_title.lower() in j.lower():
+                self.num, _ = parse_entry(j)
                 self.creating_Preview("", "", "")
                 self.creating_Preview(
                     SettingsModal.gettingHymnName(),
-                    str(i.text().split(")")[1]),
+                    selected_title,
                     self.num,
                 )
 
-# Starting the slideShow from the start slideShow button
+    # Starting the slideShow from the start slideShow button
     def show_new_window_start(self, hymnName):
-        print(hymnName)
         if self.btn2.text() == "Start":
             if self.playlist:
                 self.queueIndex = -1
@@ -426,8 +454,7 @@ class Example(QMainWindow):
                 )
                 return
 
-            self.theHymn = str(entry.split(")")[1])
-            self.num = str(entry.split(")")[0])
+            self.num, self.theHymn = parse_entry(entry)
 
             self.w = slideShow.Slide(
                 str(self.theHymn),
@@ -438,19 +465,18 @@ class Example(QMainWindow):
             self.w.closed.connect(self.on_slide_closed)
             self.w.show()
         elif self.btn2.text() == "Stop":
-            # self.creating_Preview("","","")
             self.btn2.setText("Start")
-            self.w.close()
-            self.w = None
+            if self.w is not None:
+                self.w.close()
+                self.w = None
 
-    # Starting the slideShow from the front an back page
+    # Starting the slideShow from the front and back page
     def show_front_back_page(self, hymnName, hymnNum):
         self.w = slideShow.Slide(hymnName, hymnNum, SettingsModal.gettingHymnName())
         self.w.closed.connect(self.on_slide_closed)
         self.w.show()
         self.btn2.setText("Stop")
 
-    # Getting the
     def preview_widgetPOnly(self):
         self.creating_Preview("", "", "")
         if self.le.text() != "":
@@ -461,9 +487,7 @@ class Example(QMainWindow):
                     self.listOfHymn.append(y)
 
             if len(self.listOfHymn) != 0:
-                self.theHymn = self.listOfHymn[0].split(")")[1]
-                self.num = self.listOfHymn[0].split(")")[0]
-
+                self.num, self.theHymn = parse_entry(self.listOfHymn[0])
                 self.creating_Preview(
                     SettingsModal.gettingHymnName(), self.theHymn, self.num
                 )
@@ -485,10 +509,14 @@ class Example(QMainWindow):
                 theHymn, scale
             )
 
-            self.backGround.setPixmap(QPixmap(hymnPicture))
+            pixmap = QPixmap(hymnPicture)
+            if not pixmap.isNull():
+                self.backGround.setPixmap(pixmap)
+            else:
+                self.backGround.setPixmap(QPixmap())
             self.backGround.setScaledContents(True)
 
-            self.hymnName.setText(theHymn)
+            self.hymnName.setText(str(theHymn))
             self.hymnName.setWordWrap(True)
             self.hymnName.setAlignment(
                 Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignHCenter
@@ -524,13 +552,18 @@ class Example(QMainWindow):
             window.close()
 
 
-app = QApplication(sys.argv)
-app.setStyle("fusion")
-sys.excepthook = SettingsModal.excepthook
+def main():
+    app = QApplication(sys.argv)
+    app.setStyle("fusion")
+    sys.excepthook = SettingsModal.excepthook
 
-SettingsModal.apply_dark_mode(SettingsModal.gettingDarkMode())
+    SettingsModal.apply_dark_mode(SettingsModal.gettingDarkMode())
 
-ex = Example()
-SettingsModal.style_line_edits(SettingsModal.gettingDarkMode())
-ex.show()
-sys.exit(app.exec())
+    ex = Example()
+    SettingsModal.style_line_edits(SettingsModal.gettingDarkMode())
+    ex.show()
+    sys.exit(app.exec())
+
+
+if __name__ == "__main__":
+    main()

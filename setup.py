@@ -40,9 +40,6 @@ shortcut_table = [
 # Now create the table dictionary
 msi_data = {
     "Shortcut": shortcut_table,
-    "ProgId": [
-        ("Prog.Id", None, None, "This is a description", "IconId", None),
-    ],
     "Icon": [
         ("IconId", "./resources/gospel.ico"),
     ],

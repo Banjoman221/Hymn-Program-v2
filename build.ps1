@@ -2,60 +2,57 @@ $ErrorActionPreference = "Stop"
 
 $RepoRoot = Split-Path -Parent $MyInvocation.MyCommand.Path
 $VenvDir = Join-Path $RepoRoot ".venv-build"
+$VenvPython = Join-Path $VenvDir "Scripts\python.exe"
 $DistDir = Join-Path $RepoRoot "dist"
 $BuildDir = Join-Path $RepoRoot "build"
+$RequirementsBuild = Join-Path $RepoRoot "requirements-build.txt"
 
-Set-Location $RepoRoot
+Set-Location -LiteralPath $RepoRoot
 
-function Get-Python {
-    $py = $null
-    $candidate = Get-Command "py" -ErrorAction SilentlyContinue
-    if ($candidate) {
-        $py = "py -3"
-    } else {
-        $candidate = Get-Command "python" -ErrorAction SilentlyContinue
-        if ($candidate) {
-            $py = "python"
-        }
+function Get-PythonCommand {
+    if (Get-Command "py" -ErrorAction SilentlyContinue) {
+        return @{ Exe = "py"; Args = @("-3") }
     }
-    if (-not $py) {
-        throw "Python was not found. Install Python 3.12+ from https://www.python.org/downloads/"
+    if (Get-Command "python" -ErrorAction SilentlyContinue) {
+        return @{ Exe = "python"; Args = @() }
     }
-    return $py
+    throw "Python was not found. Install Python 3.12+ from https://www.python.org/downloads/"
 }
 
-function Invoke-Venv {
-    param([string]$Expr)
-    if (-not (Test-Path (Join-Path $VenvDir "Scripts"))) {
-        Invoke-Expression "$Py -m venv $VenvDir"
+function Invoke-Checked {
+    param(
+        [Parameter(Mandatory = $true)][string]$Exe,
+        [string[]]$Arguments = @()
+    )
+    & $Exe @Arguments
+    if ($LASTEXITCODE -ne 0) {
+        throw "Command failed (exit code $LASTEXITCODE): $Exe $($Arguments -join ' ')"
     }
-    $Activate = Join-Path $VenvDir "Scripts\Activate.ps1"
-    & $Activate
-    Invoke-Expression $Expr
-    if ($LASTEXITCODE -ne 0) { throw "Command failed: $Expr" }
 }
 
 Write-Host "Cleaning previous build outputs..." -ForegroundColor Yellow
-Remove-Item -Path $BuildDir -Recurse -Force -ErrorAction SilentlyContinue
-Remove-Item -Path $DistDir -Recurse -Force -ErrorAction SilentlyContinue
+Remove-Item -LiteralPath $BuildDir -Recurse -Force -ErrorAction SilentlyContinue
+Remove-Item -LiteralPath $DistDir -Recurse -Force -ErrorAction SilentlyContinue
 
-$Py = Get-Python
+$Py = Get-PythonCommand
 
 Write-Host "Setting up build environment..." -ForegroundColor Cyan
-Invoke-Venv "python -m pip install --upgrade pip"
-Invoke-Venv "python -m pip install --upgrade cx_Freeze PyQt6 screeninfo"
+if (-not (Test-Path -LiteralPath $VenvPython)) {
+    Invoke-Checked -Exe $Py.Exe -Arguments ($Py.Args + @("-m", "venv", $VenvDir))
+}
+
+Invoke-Checked -Exe $VenvPython -Arguments @("-m", "pip", "install", "-r", $RequirementsBuild)
 
 Write-Host "Regenerating the large gospel icon from resources/gospel.png..." -ForegroundColor Cyan
-Invoke-Venv "python make_gospel_icon.py"
-if (-not (Test-Path (Join-Path $RepoRoot "resources\gospel.ico"))) {
+Invoke-Checked -Exe $VenvPython -Arguments @((Join-Path $RepoRoot "make_gospel_icon.py"))
+if (-not (Test-Path -LiteralPath (Join-Path $RepoRoot "resources\gospel.ico"))) {
     throw "Failed to generate resources/gospel.ico"
 }
 
 Write-Host "Building MSI installer with cx_Freeze..." -ForegroundColor Cyan
-Invoke-Venv "python setup.py bdist_msi"
-if ($LASTEXITCODE -ne 0) { throw "cx_Freeze MSI build failed" }
+Invoke-Checked -Exe $VenvPython -Arguments @((Join-Path $RepoRoot "setup.py"), "bdist_msi")
 
-$Msi = Get-ChildItem -Path $DistDir -Filter "*.msi" -ErrorAction SilentlyContinue | Sort-Object LastWriteTime -Descending | Select-Object -First 1
+$Msi = Get-ChildItem -LiteralPath $DistDir -Filter "*.msi" -ErrorAction SilentlyContinue | Sort-Object LastWriteTime -Descending | Select-Object -First 1
 if (-not $Msi) {
     throw "Built installer HymnOS*.msi was not found under dist/"
 }

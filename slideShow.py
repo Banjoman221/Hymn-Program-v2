@@ -2,8 +2,6 @@ from PyQt6.QtCore import *
 from PyQt6.QtGui import *
 from PyQt6.QtWidgets import *
 import settingsModal as SettingsModal
-import os, sys
-import json
 from screeninfo import get_monitors
 
 
@@ -26,11 +24,14 @@ class Slide(QMainWindow):
         self.setWindowTitle("Hymn Slide V2")
 
         monWidth = 1920
-        for m in get_monitors():
-            print(m.width)
-            if m.name == SettingsModal.gettingMonitor():
-                monWidth = m.width
-                self.move(int(m.x), int(m.y))
+        selected_monitor = SettingsModal.gettingMonitor()
+        try:
+            for m in get_monitors():
+                if m.name == selected_monitor:
+                    monWidth = m.width
+                    self.move(int(m.x), int(m.y))
+        except Exception:
+            pass
 
         scale = monWidth / Slide.BASE_WIDTH
 
@@ -45,21 +46,25 @@ class Slide(QMainWindow):
         )
 
         backGround = QLabel(self)
-        backGround.setPixmap(QPixmap(hymnPic))
+        pixmap = QPixmap(hymnPic) if hymnPic else QPixmap()
+        if not pixmap.isNull():
+            backGround.setPixmap(pixmap)
         backGround.setScaledContents(True)
         backGround.setSizePolicy(
             QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Ignored
         )
         self.layout.addWidget(backGround, 0, 0)
 
-        hymnName = QLabel(theHymn)
+        hymnName = QLabel()
+        hymnName.setTextFormat(Qt.TextFormat.PlainText)
+        hymnName.setText(str(theHymn))
         hymnName.setWordWrap(True)
         hymnName.setAlignment(
             Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignHCenter
         )
         hymnName.adjustSize()
 
-        nameSize, numSize, topMargin = Slide.font_sizes(theHymn, scale)
+        nameSize, numSize, topMargin = Slide.font_sizes(str(theHymn), scale)
 
         hymnName.setStyleSheet(
             f"color: black; font-family: ALGERIAN; font-size: {nameSize}px;margin-top: {topMargin}px;"
@@ -67,7 +72,9 @@ class Slide(QMainWindow):
 
         self.layoutVertical.addWidget(hymnName)
 
-        hymnNum = QLabel(num)
+        hymnNum = QLabel()
+        hymnNum.setTextFormat(Qt.TextFormat.PlainText)
+        hymnNum.setText(str(num))
         hymnNum.setAlignment(
             Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignHCenter
         )
@@ -83,7 +90,6 @@ class Slide(QMainWindow):
         self.widget.setLayout(self.layout)
         self.setCentralWidget(self.widget)
 
-        print(monWidth)
         self.showMaximized()
         self.showFullScreen()
 
