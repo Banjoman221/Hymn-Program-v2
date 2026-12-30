@@ -1,2 +1,0 @@
-PyQt6==6.12.2
-screeninfo==0.8.1

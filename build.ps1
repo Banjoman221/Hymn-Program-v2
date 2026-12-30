@@ -1,23 +1,9 @@
 $ErrorActionPreference = "Stop"
 
 $RepoRoot = Split-Path -Parent $MyInvocation.MyCommand.Path
-$VenvDir = Join-Path $RepoRoot ".venv-build"
-$VenvPython = Join-Path $VenvDir "Scripts\python.exe"
 $DistDir = Join-Path $RepoRoot "dist"
-$BuildDir = Join-Path $RepoRoot "build"
-$RequirementsBuild = Join-Path $RepoRoot "requirements-build.txt"
 
 Set-Location -LiteralPath $RepoRoot
-
-function Get-PythonCommand {
-    if (Get-Command "py" -ErrorAction SilentlyContinue) {
-        return @{ Exe = "py"; Args = @("-3") }
-    }
-    if (Get-Command "python" -ErrorAction SilentlyContinue) {
-        return @{ Exe = "python"; Args = @() }
-    }
-    throw "Python was not found. Install Python 3.12+ from https://www.python.org/downloads/"
-}
 
 function Invoke-Checked {
     param(
@@ -30,32 +16,31 @@ function Invoke-Checked {
     }
 }
 
-Write-Host "Cleaning previous build outputs..." -ForegroundColor Yellow
-Remove-Item -LiteralPath $BuildDir -Recurse -Force -ErrorAction SilentlyContinue
-Remove-Item -LiteralPath $DistDir -Recurse -Force -ErrorAction SilentlyContinue
-
-$Py = Get-PythonCommand
-
-Write-Host "Setting up build environment..." -ForegroundColor Cyan
-if (-not (Test-Path -LiteralPath $VenvPython)) {
-    Invoke-Checked -Exe $Py.Exe -Arguments ($Py.Args + @("-m", "venv", $VenvDir))
+if (-not (Get-Command "cargo" -ErrorAction SilentlyContinue)) {
+    throw "Rust (cargo) was not found. Install it from https://rustup.rs/"
 }
 
-Invoke-Checked -Exe $VenvPython -Arguments @("-m", "pip", "install", "-r", $RequirementsBuild)
+Write-Host "Building HymnOS release executable..." -ForegroundColor Cyan
+Invoke-Checked -Exe "cargo" -Arguments @("build", "--release", "--locked")
 
-Write-Host "Regenerating the large gospel icon from resources/gospel.png..." -ForegroundColor Cyan
-Invoke-Checked -Exe $VenvPython -Arguments @((Join-Path $RepoRoot "make_gospel_icon.py"))
-if (-not (Test-Path -LiteralPath (Join-Path $RepoRoot "resources\gospel.ico"))) {
-    throw "Failed to generate resources/gospel.ico"
+$ExePath = Join-Path $RepoRoot "target\release\hymnos.exe"
+if (-not (Test-Path -LiteralPath $ExePath)) {
+    throw "Expected release executable was not found at $ExePath"
 }
 
-Write-Host "Building MSI installer with cx_Freeze..." -ForegroundColor Cyan
-Invoke-Checked -Exe $VenvPython -Arguments @((Join-Path $RepoRoot "setup.py"), "bdist_msi")
+New-Item -ItemType Directory -Path $DistDir -Force | Out-Null
+$DistExe = Join-Path $DistDir "HymnOS.exe"
+Copy-Item -LiteralPath $ExePath -Destination $DistExe -Force
+Write-Host "Standalone executable ready: $DistExe" -ForegroundColor Green
 
-$Msi = Get-ChildItem -LiteralPath $DistDir -Filter "*.msi" -ErrorAction SilentlyContinue | Sort-Object LastWriteTime -Descending | Select-Object -First 1
-if (-not $Msi) {
-    throw "Built installer HymnOS*.msi was not found under dist/"
+if (Get-Command "cargo-wix" -ErrorAction SilentlyContinue) {
+    Write-Host "Building MSI installer with cargo-wix..." -ForegroundColor Cyan
+    Invoke-Checked -Exe "cargo" -Arguments @("wix", "--nocapture", "--output", $DistDir)
+    $Msi = Get-ChildItem -LiteralPath $DistDir -Filter "*.msi" -ErrorAction SilentlyContinue | Sort-Object LastWriteTime -Descending | Select-Object -First 1
+    if ($Msi) {
+        Write-Host "Installer build complete: $($Msi.FullName)" -ForegroundColor Green
+    }
+} else {
+    Write-Host "Note: cargo-wix is not installed; skipped MSI generation." -ForegroundColor Yellow
+    Write-Host "To build an MSI installer, install WiX Toolset and run: cargo install cargo-wix" -ForegroundColor Cyan
 }
-
-Write-Host "Installer build complete: $($Msi.FullName)" -ForegroundColor Green
-Write-Host "Run the MSI to install HymnOS and create the desktop shortcut." -ForegroundColor Cyan

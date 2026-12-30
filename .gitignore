@@ -3,8 +3,9 @@
 
 /backend/Setting.json
 
-# Build artifacts (cx_Freeze)
+# Build artifacts (cx_Freeze / Cargo)
 /.venv-build/
 /build/
 /dist/
 /*.egg-info/
+/target/
